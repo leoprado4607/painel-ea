@@ -13,7 +13,10 @@ const data = (v: unknown) => (typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.tes
 
 /** Limpa o que vem da tela (só os campos conhecidos, com a forma certa). */
 function limpar(d: DadosAdicHab): DadosAdicHab {
-  const avos = Object.fromEntries(Object.entries(d.avosNatal ?? {}).filter(([a, v]) => /^\d{4}$/.test(a) && Number.isInteger(v) && v >= 1 && v <= 12));
+  const avos = Object.fromEntries(Object.entries(d.avosNatal ?? {}).filter(([a, v]) => /^\d{4}$/.test(a) && Number.isInteger(v) && v >= 0 && v <= 12));
+  // alíquota da Pensão Militar por ano e meses com desconto de dependentes, lidos nas fichas pela análise
+  const pensaoPorAno = Object.fromEntries(Object.entries(d.pensaoPorAno ?? {}).filter(([a, v]) => /^\d{4}$/.test(a) && [7.5, 9.5, 10.5].includes(v)));
+  const mesesDependentes = Array.isArray(d.mesesDependentes) ? d.mesesDependentes.filter((m) => typeof m === "string" && /^\d{4}-\d{1,2}$/.test(m)).slice(0, 120) : undefined;
   return {
     tipo: d.tipo && TABELA_AH[d.tipo as TipoCurso] ? d.tipo : undefined,
     curso: texto(d.curso, 160), documento: texto(d.documento, LIMITE_DOCUMENTO),
@@ -26,6 +29,7 @@ function limpar(d: DadosAdicHab): DadosAdicHab {
     descontos: d.descontos !== false,
     pensao: [7.5, 9.5, 10.5].includes(d.pensao ?? NaN) ? d.pensao : undefined, pensao15: d.pensao15 === true,
     fusexDependentes: d.fusexDependentes === 0.4 || d.fusexDependentes === 0.5 ? d.fusexDependentes : 0,
+    ...(Object.keys(pensaoPorAno).length ? { pensaoPorAno } : {}), ...(mesesDependentes ? { mesesDependentes } : {}),
   };
 }
 

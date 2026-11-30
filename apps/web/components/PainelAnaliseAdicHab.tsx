@@ -2,6 +2,7 @@ import { Aviso } from "@/components/Aviso";
 import { AcoesAnaliseAdicHab, EscolhaPeriodoAnalise } from "@/components/AcoesAnaliseAdicHab";
 import { EntradaManualAnalise, type DireitoAnalise } from "@/components/EntradaManualAnalise";
 import type { AnaliseAdicHab } from "@/lib/analise-adic-hab";
+import { pensaoNoAno } from "@/lib/adic-hab";
 import type { ValoresFicha } from "@/lib/ficha-digitada";
 import { formatarReais } from "@/lib/dinheiro";
 import { MESES_CURTOS } from "@/lib/tipos";
@@ -33,6 +34,14 @@ const ROTULO_ATRASADO: Record<AnaliseAdicHab["atrasados"][number]["tipo"], strin
  * Análise do Adicional de Habilitação (lib/analise-adic-hab): a memória de cálculo que o sistema entende como o pagamento
  * correto, antes das Informações. Só nos processos novos (complementos.analiseAdicHab).
  */
+/** Pensão Militar do período: a de cada ano (lida na ficha ou a da lei). */
+function pensaoTxt(a: AnaliseAdicHab) {
+  if (!a.inicio || !a.fim) return "";
+  const anos = Array.from({ length: +a.fim.slice(0, 4) - +a.inicio.slice(0, 4) + 1 }, (_, i) => +a.inicio!.slice(0, 4) + i);
+  const v = anos.map((ano) => [ano, pensaoNoAno(a.dados, ano)] as const);
+  return new Set(v.map((x) => x[1])).size === 1 ? pct(v[0]![1]) : v.map(([ano, p]) => `${pct(p)} em ${ano}`).join(", ");
+}
+
 export function PainelAnaliseAdicHab({ processoId, a, valor, estender, pendente, manual }: {
   processoId: string; a: AnaliseAdicHab; estender: boolean; pendente: boolean;
   valor: { semCorrecao: number; corrigido: number; ate: string | null } | null;
@@ -77,14 +86,14 @@ export function PainelAnaliseAdicHab({ processoId, a, valor, estender, pendente,
           <Secao n={1} titulo="Direito">
             <ul className="list-disc space-y-1 pl-5 text-sm">
               <li>Curso: <strong>{a.dados.curso || "não informado"}</strong>, equivalente a <strong>{a.tipoNome}</strong> (Lei nº 13.954/2019, Anexo III; Portaria C Ex nº 1.443/2021).</li>
-              <li>Direito a contar de <strong>{br(a.inicio!)}</strong>{a.dados.documento ? <> ({a.dados.documento})</> : null}.</li>
+              <li>Direito a contar de <strong>{br(a.inicioDireito ?? a.inicio!)}</strong>{a.dados.documento ? <> ({a.dados.documento})</> : null}.</li>
               <li>Adicional recebido à época: <strong>{a.percentualRecebido === null ? "não identificado nas fichas" : pct(a.percentualRecebido)}</strong> (o adicional pago ÷ o soldo, na ficha).</li>
               {a.dados.percentualPedido ? <li>Percentual pedido no requerimento: {pct(a.dados.percentualPedido)}. O cálculo segue a tabela da lei, mesmo que o pedido seja maior.</li> : null}
             </ul>
           </Secao>
 
           <Secao n={2} titulo="Período">
-            <p className="text-sm">Pedido: {a.fimPedido ? `${br(a.inicio!)} a ${br(a.fimPedido)}` : "não lido no processo"}. Usado na análise: <strong>{br(a.inicio!)} a {br(a.fim!)}</strong>.
+            <p className="text-sm">Pedido: {a.fimPedido ? `${br(a.inicioDireito ?? a.inicio!)} a ${br(a.fimPedido)}` : "não lido no processo"}. Usado na análise: <strong>{br(a.inicio!)} a {br(a.fim!)}</strong>.
               A DEA vai só até dezembro do ano anterior; o ano corrente é pago em folha.</p>
             {a.fimPossivel && a.fimPedido && <EscolhaPeriodoAnalise fimPedido={a.fimPedido} fimPossivel={a.fimPossivel} estender={estender} pendente={pendente} />}
           </Secao>
@@ -116,7 +125,7 @@ export function PainelAnaliseAdicHab({ processoId, a, valor, estender, pendente,
                 <li key={`${x.tipo}-${x.ano}-${x.mes}`}><strong>{ROTULO_ATRASADO[x.tipo]}</strong> ({mes(x.ano, x.mes)}, {R(x.valor)}): {x.explicacao}</li>
               ))}
               {a.atrasados.some((x) => x.meses.length) && <li>O cálculo automático do sistema não conta esses valores sozinho: ao prosseguir, eles entram como <strong>recebidos (ou devidos) digitados</strong> nos meses indicados, com o Fusex e a Pensão Militar proporcionais.</li>}
-              <li>Pensão Militar: {pct(a.dados.pensao ?? 10.5)}{a.dados.pensao15 ? " + 1,5%" : ""}{a.descontosDaFicha.pensao ? " (lida nos descontos da ficha)" : " (o padrão)"}. Fusex de dependentes: {a.dados.fusexDependentes ? `${pct(a.dados.fusexDependentes)}${a.descontosDaFicha.dependentes ? " (lido na ficha)" : ""}` : "não"}.</li>
+              <li>Pensão Militar: {pensaoTxt(a)}{a.dados.pensao15 ? " + 1,5%" : ""}{a.descontosDaFicha.pensao ? " (lida nos descontos da ficha)" : " (a alíquota da lei de cada ano)"}. Fusex de dependentes: {a.dados.fusexDependentes ? `${pct(a.dados.fusexDependentes)}${a.descontosDaFicha.dependentes ? ` (lido na ficha, só nos ${a.dados.mesesDependentes?.length ?? 0} meses com o desconto)` : ""}` : "não"}.</li>
             </ul>
           </Secao>
 
@@ -130,7 +139,7 @@ export function PainelAnaliseAdicHab({ processoId, a, valor, estender, pendente,
           </Secao>
 
           <Secao n={7} titulo="Descontos">
-            <p className="text-sm">Fusex 3% e Pensão Militar {pct(a.dados.pensao ?? 10.5)}{a.dados.pensao15 ? " + 1,5%" : ""}{a.dados.fusexDependentes ? ` e Fusex de dependentes ${pct(a.dados.fusexDependentes)}` : ""}, mês a mês, só sobre a diferença do adicional (não incidem sobre o natalino e as férias), como na folha.</p>
+            <p className="text-sm">Fusex 3% e Pensão Militar {pensaoTxt(a)}{a.dados.pensao15 ? " + 1,5%" : ""}{a.dados.fusexDependentes ? ` e Fusex de dependentes ${pct(a.dados.fusexDependentes)}` : ""}, mês a mês, só sobre a diferença do adicional (não incidem sobre o natalino e as férias), como na folha.</p>
           </Secao>
 
           <Secao n={8} titulo="Memória de cálculo mês a mês">

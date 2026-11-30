@@ -32,7 +32,10 @@ export const RUBRICA_FUSEX_DEP = "ZM7 - DESC DEP FUSEX";
 
 /** Adicional de habilitação nas fichas: SIPPES NR0003 e SIAPPES A03 (os atrasados ficam para o alerta de duplicidade). */
 export const CODIGOS_AH = new Set(["NR0003", "A03"]);
-const CODIGOS_AH_ATRASADO = new Set(["AR0003", "ER0003", "A23"]);
+/** Atrasados e retroativos do adicional (FR0003: retroativo em folha, visto no 2º Sgt Quinebre em 2026). */
+const CODIGOS_AH_ATRASADO = new Set(["AR0003", "ER0003", "FR0003", "A23"]);
+/** Adicional de férias pago em atraso: as férias podem ser de meses anteriores (confira). */
+const CODIGOS_FERIAS_ATRASADO = new Set(["AR0092", "ER0092", "FR0092"]);
 const CODIGOS_FERIAS = new Set(["NR0092", "AD2"]);
 const CODIGOS_SOLDO = new Set(["NR0001", "A01"]);
 /** Todos os usados (a prévia das fichas não os lista como "não usados"). */
@@ -84,11 +87,29 @@ export interface DadosAdicHab {
   /** Meses com adicional de férias ("2025-11"). Vazio: os da ficha dentro do período. */
   mesesFerias?: string[];
   descontos?: boolean;
-  /** Pensão Militar: 7,5, 9,5 ou 10,5 (%), e se há também a de 1,5%. */
+  /** Pensão Militar: 7,5, 9,5 ou 10,5 (%), e se há também a de 1,5%. Vale de 2021 em diante; antes, a alíquota da lei do ano. */
   pensao?: number;
   pensao15?: boolean;
+  /** Alíquota da Pensão Militar por ano, lida nos descontos das fichas pela análise ("2020" → 9,5). Tem precedência. */
+  pensaoPorAno?: Record<string, number>;
   /** Cota complementar do Fusex (Portaria C Ex nº 863/2005): 0,4% (um dependente direto além do cônjuge) ou 0,5%. */
   fusexDependentes?: 0 | 0.4 | 0.5;
+  /** Meses em que a ficha mostra o desconto de dependentes ("2020-9"); sem a lista, a cota vale em todos os meses. */
+  mesesDependentes?: string[];
+}
+
+/** Pensão Militar pela Lei 13.954/2019: 7,5% até 2019, 9,5% em 2020 e 10,5% a partir de 2021. */
+export const pensaoDaLei = (ano: number) => (ano <= 2019 ? 7.5 : ano === 2020 ? 9.5 : 10.5);
+/** Alíquota da Pensão Militar no ano: a lida na ficha, ou a escolhida no quadro (de 2021 em diante), ou a da lei. */
+export function pensaoNoAno(dados: DadosAdicHab, ano: number): number {
+  const lida = dados.pensaoPorAno?.[String(ano)];
+  if (lida !== undefined && [7.5, 9.5, 10.5].includes(lida)) return lida;
+  return ano >= 2021 && [7.5, 9.5, 10.5].includes(dados.pensao ?? NaN) ? dados.pensao! : pensaoDaLei(ano);
+}
+/** Cota de dependentes do Fusex no mês (0 quando a ficha não mostra o desconto naquele mês). */
+export function dependentesNoMes(dados: DadosAdicHab, ano: number, mes: number): number {
+  const pct = dados.fusexDependentes === 0.4 || dados.fusexDependentes === 0.5 ? dados.fusexDependentes : 0;
+  return pct && (!dados.mesesDependentes || dados.mesesDependentes.includes(`${ano}-${mes}`)) ? pct : 0;
 }
 
 export interface ValorMes { ano: number; mes: number; valor: number }
@@ -242,15 +263,15 @@ export function planoAdicHab(entrada: {
   if (ferias.length) devidos[RUBRICA_FERIAS] = ferias.map((f) => ({ ...f }));
   let descontos = 0;
   if (dados.descontos !== false) {
-    const pensao = [7.5, 9.5, 10.5].includes(dados.pensao ?? NaN) ? dados.pensao! : 10.5;
     const base = meses.filter((m) => (m.diferenca ?? 0) > 0);
-    const z = (pct: number) => base.map((m) => ({ ano: m.ano, mes: m.mes, valor: centavos((m.diferenca! * pct) / 100) })).filter((v) => v.valor > 0);
-    devidos[RUBRICA_FUSEX] = z(3);
-    devidos[RUBRICA_PMIL] = z(pensao);
-    if (dados.pensao15) devidos[RUBRICA_PMIL_15] = z(1.5);
-    if (dados.fusexDependentes === 0.4 || dados.fusexDependentes === 0.5) devidos[RUBRICA_FUSEX_DEP] = z(dados.fusexDependentes);
+    // alíquota do mês: a da Pensão Militar muda com o ano (9,5% em 2020, 10,5% depois); a de dependentes só nos meses com o desconto
+    const z = (pct: (m: MesAH) => number) => base.map((m) => ({ ano: m.ano, mes: m.mes, valor: centavos((m.diferenca! * pct(m)) / 100) })).filter((v) => v.valor > 0);
+    devidos[RUBRICA_FUSEX] = z(() => 3);
+    devidos[RUBRICA_PMIL] = z((m) => pensaoNoAno(dados, m.ano));
+    if (dados.pensao15) devidos[RUBRICA_PMIL_15] = z(() => 1.5);
+    if (dados.fusexDependentes === 0.4 || dados.fusexDependentes === 0.5) devidos[RUBRICA_FUSEX_DEP] = z((m) => dependentesNoMes(dados, m.ano, m.mes));
     descontos = centavos([RUBRICA_FUSEX, RUBRICA_PMIL, RUBRICA_PMIL_15, RUBRICA_FUSEX_DEP].flatMap((r) => devidos[r] ?? []).reduce((s, v) => s + v.valor, 0));
-    if (dados.pensao === undefined) pendencias.push("Confira a Pensão Militar do militar (10,5% foi o padrão; 7,5% ou 9,5% conforme a opção dele, e +1,5% se contribui) e o Fusex: 3%, mais 0,4% ou 0,5% se tiver dependentes além do cônjuge (Portaria C Ex nº 863/2005).");
+    if (dados.pensao === undefined) pendencias.push("Confira a Pensão Militar do militar (a alíquota da lei de cada ano: 9,5% em 2020 e 10,5% a partir de 2021; +1,5% se ele contribui) e o Fusex: 3%, mais 0,4% ou 0,5% se tiver dependentes além do cônjuge (Portaria C Ex nº 863/2005).");
   }
 
   // alertas
@@ -258,6 +279,8 @@ export function planoAdicHab(entrada: {
     const menores = meses.filter((m) => m.dias > 0 && m.percentual < dados.percentualPedido!);
     alertas.push({ codigo: "PERCENTUAL_PEDIDO", descricao: `O requerimento pede ${dados.percentualPedido}%, mas pela Lei 13.954/2019 (Anexo III) o ${TABELA_AH[tipo].nome} era de ${[...new Set(menores.map((m) => m.percentual))].join("%, ")}% de ${mmm(menores[0]!.ano, menores[0]!.mes)} a ${mmm(menores.at(-1)!.ano, menores.at(-1)!.mes)}. O cálculo segue a tabela da lei.` });
   }
+  const feriasAtrasadas = [...valoresPorMes(fichas, CODIGOS_FERIAS_ATRASADO)].filter(([m]) => m >= ini && m <= fi + 12);
+  if (feriasAtrasadas.length) pendencias.push(`A ficha mostra adicional de férias pago em atraso (AR0092) em ${feriasAtrasadas.map(([m, v]) => `${mmm(Math.floor((m - 1) / 12), ((m - 1) % 12) + 1)} (R$ ${reais(v)})`).join(", ")}: se essas férias são de um mês do período com diferença, inclua o mês no quadro do adicional de férias.`);
   const atrasados = valoresPorMes(fichas, CODIGOS_AH_ATRASADO);
   for (const [m, v] of [...atrasados].filter(([m]) => m >= ini)) {
     alertas.push({ codigo: "POSSIVEL_DUPLICIDADE", descricao: `Adicional de habilitação atrasado (AR/ER0003 ou A23) de R$ ${reais(v)} em ${mmm(Math.floor((m - 1) / 12), ((m - 1) % 12) + 1)}: pode ser o pagamento desta diferença. Confira.` });

@@ -175,13 +175,14 @@ export function PainelAdicHab({ processoId, dados, plano, entrada, inicio, fim, 
               <input type="checkbox" checked={d.descontos !== false} onChange={(e) => setD((x) => ({ ...x, descontos: e.target.checked }))} /> Descontos sobre a diferença
             </label>
             <label htmlFor="ah-pensao" className="rotulo">Pensão Militar (Z02)</label>
-            <select id="ah-pensao" className="entrada" value={d.pensao ?? ""} onChange={(e) => setD((x) => ({ ...x, pensao: e.target.value ? Number(e.target.value) : undefined }))}>
-              <option value="">10,5% (padrão, confira)</option>
+            <select id="ah-pensao" className="entrada" value={d.pensao ?? ""} onChange={(e) => setD((x) => ({ ...x, pensao: e.target.value ? Number(e.target.value) : undefined, pensaoPorAno: undefined }))}>
+              <option value="">Pela lei do ano (9,5% em 2020; 10,5% depois)</option>
               <option value="7.5">7,5%</option><option value="9.5">9,5%</option><option value="10.5">10,5%</option>
             </select>
+            {d.pensaoPorAno && Object.keys(d.pensaoPorAno).length ? <p className="ajuda mt-0">Lida nos descontos das fichas: {Object.entries(d.pensaoPorAno).map(([a, v]) => `${a}: ${String(v).replace(".", ",")}%`).join("; ")}. Escolher outra opção substitui a leitura.</p> : null}
             <label className="flex items-center gap-2"><input type="checkbox" checked={!!d.pensao15} onChange={(e) => setD((x) => ({ ...x, pensao15: e.target.checked }))} /> Também a de 1,5%</label>
             <label htmlFor="ah-fusex" className="rotulo">Fusex: 3% (Z01) e cota de dependentes (ZM7)</label>
-            <select id="ah-fusex" className="entrada" value={d.fusexDependentes ?? 0} onChange={(e) => setD((x) => ({ ...x, fusexDependentes: Number(e.target.value) as 0 | 0.4 | 0.5 }))}>
+            <select id="ah-fusex" className="entrada" value={d.fusexDependentes ?? 0} onChange={(e) => setD((x) => ({ ...x, fusexDependentes: Number(e.target.value) as 0 | 0.4 | 0.5, mesesDependentes: undefined }))}>
               <option value={0}>Só 3% (titular e cônjuge)</option>
               <option value={0.4}>+0,4% (um dependente direto)</option>
               <option value={0.5}>+0,5% (mais de um, ou indiretos)</option>

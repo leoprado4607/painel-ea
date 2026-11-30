@@ -45,7 +45,82 @@ const quinebre: FichaLida[] = [
     L("NR0003", [625.08, 625.08, 625.08, 625.08, 625.08, 2344.05, 2344.05, 2344.05, 2344.05, 2344.05, 2344.05, 0]), L("AR0003", [0, 0, 0, 0, 0, 3437.94, 0, 0, 0, 0, 0, 0])] },
 ];
 
+// ex-2º Ten temporário Márcio Barbosa (64093.006109/2026-99): EIPOT em 07/06/2024 (12% formação); pedido só de DEZ/2024.
+// Jun a ago/24 pagos pelo AR0003 de set/24 (21 dias de junho + 2 meses); dez/24 não pago; o AR0003 de jun/25 são os 9 dias
+// do mês do licenciamento (com o AR0001 dos mesmos 9 dias); o 13º de 2024, pago em novembro, já trazia o adicional.
+const marcio: FichaLida[] = [
+  { ano: 2024, sistema: "sippes", linhas: [
+    L("NR0001", [0, 0, 7315, 7315, 7315, 0, 0, 7315, 7490, 7490, 7490, 7490]), L("NR0003", [0, 0, 0, 0, 0, 0, 0, 0, 898.8, 898.8, 898.8, 0]),
+    L("NR0014", [0, 0, 1389.85, 1389.85, 1389.85, 0, 0, 1389.85, 1423.1, 1423.1, 1423.1, 1423.1]), L("NR0070", [0, 0, 0, 0, 0, 0, 2267.65, 0, 0, 0, 0, 0]),
+    L("NR0085", [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5942.07, 0]), L("NR0170", [0, 0, 365.75, 365.75, 365.75, 0, 0, 365.75, 374.5, 374.5, 374.5, 374.5]),
+    L("FR0001", [192.94, 0, 0, 0, 0, 0, 0, 0, 0, 0, 235.96, 5120.5]), L("AR0001", [86.06, 0, 0, 0, 0, 0, 1706.83, 0, 7079.03, 0, 0, 0]),
+    L("AR0003", [0, 0, 0, 0, 0, 0, 0, 0, 2370.06, 0, 0, 0]), L("AR0092", [2519.61, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])],
+  descontos: [L("ND0001", [0, 0, 272.12, 272.12, 272.12, 0, 0, 272.12, 305.59, 305.59, 305.59, 278.63]),
+    L("ND0039", [0, 0, 952.41, 952.41, 952.41, 0, 0, 952.41, 1069.57, 1069.57, 1069.57, 975.2])] },
+  { ano: 2025, sistema: "sippes", linhas: [
+    L("NR0001", [7490, 7490, 7490, 7827, 7827, 0, 0, 0, 0, 0, 0, 0]), L("NR0003", [898.8, 898.8, 898.8, 939.24, 939.24, 0, 0, 0, 0, 0, 0, 0]),
+    L("NR0014", [1423.1, 1423.1, 1423.1, 1487.13, 1487.13, 0, 0, 0, 0, 0, 0, 0]), L("NR0070", [0, 0, 0, 0, 0, 0, 0, 4435.3, 0, 0, 0, 0]),
+    L("NR0170", [374.5, 374.5, 374.5, 391.35, 391.35, 0, 0, 0, 0, 0, 0, 0]), L("AR0001", [0, 0, 0, 0, 0, 2348.1, 0, 0, 0, 0, 0, 0]),
+    L("AR0003", [0, 0, 0, 0, 0, 281.77, 0, 0, 0, 0, 0, 0]), L("AR0092", [0, 0, 0, 0, 3548.24, 0, 0, 0, 0, 0, 0, 0])],
+  descontos: [L("ND0001", [305.59, 305.59, 305.59, 319.34, 319.34, 0, 0, 0, 0, 0, 0, 0]), L("ND0039", [1069.57, 1069.57, 1069.57, 1117.7, 1117.7, 0, 0, 0, 0, 0, 0, 0])] },
+];
+
 describe("análise do Adicional de Habilitação", () => {
+  it("Márcio: atrasado de vários meses, atrasado do mês do licenciamento, 13º já com o adicional e período só do mês devido", () => {
+    const a = analisarAdicHab({ fichas: marcio, inicio: "2024-06-07", fim: "2024-12-31", hoje: "2026-11-29", dataRequerimento: "2025-04-16",
+      dados: { tipo: "formacao", documento: "BI Nr 107 - 16º BI Mtz, de 07 JUN 24" } });
+    expect(a.pronta).toBe(true);
+    expect(a.inicioDireito).toBe("2024-06-10");
+    expect([a.inicio, a.fim]).toEqual(["2024-12-01", "2024-12-31"]);
+    expect(a.memoria.map((m) => [m.mes, m.diferenca])).toEqual([[12, 898.8]]);
+    expect(a.natalino.map((n) => [n.ano, n.valor])).toEqual([[2024, 0]]);
+    expect(a.lancamentosDigitados).toEqual([]);
+    expect(a.atrasados.map((x) => [x.tipo, x.ano, x.mes])).toEqual([["fora-do-periodo", 2025, 6]]);
+    expect(a.dados.pensaoPorAno).toEqual({ "2024": 10.5 });
+    expect(a.totais.liquido).toBe(777.47);
+    expect(a.textos.explicacao).not.toMatch(/diferença não foi paga|reflexo no adicional natalino/);
+    expect(a.textos.explicacao).toMatch(/DEZ\/2024/);
+    expect(a.textos.explicacao!.length).toBeLessThanOrEqual(800);
+    expect(valorDaAnalise(a, indices)!.corrigido).toBe(848.9);
+  });
+
+  it("Márcio, na 1ª leitura: o atrasado de set/24 paga jun a ago/24 e mostra que o direito começou em 10/06", () => {
+    const a = analisarAdicHab({ fichas: marcio, inicio: "2024-06-07", fim: "2024-12-31", hoje: "2026-11-29", aparar: false,
+      dados: { tipo: "formacao", documento: "BI 107" } });
+    expect(a.inicio).toBe("2024-06-10");
+    expect(a.atrasados.find((x) => x.mes === 9 && x.ano === 2024)!.meses.map((m) => [m.mes, m.valor])).toEqual([[6, 614.46], [7, 877.8], [8, 877.8]]);
+    expect(a.memoria.filter((m) => m.diferenca > 0).map((m) => m.mes)).toEqual([12]);
+  });
+
+  it("Márcio com o pedido até dez/2025: o período para no licenciamento (soldo atrasado de 9 dias em jun/2025)", () => {
+    const a = analisarAdicHab({ fichas: marcio, inicio: "2024-06-07", fim: "2025-12-31", hoje: "2026-11-29", dados: { tipo: "formacao", documento: "BI 107" } });
+    expect([a.inicio, a.fim]).toEqual(["2024-12-01", "2025-06-09"]);
+    expect(a.memoria.filter((m) => m.diferenca > 0).map((m) => `${m.mes}/${m.ano}`)).toEqual(["12/2024"]);
+    expect(a.atrasados.map((x) => [x.tipo, x.mes, x.ano])).toEqual([["percentual-antigo", 6, 2025]]);
+    expect(a.pendencias.some((p) => /licenciamento/.test(p))).toBe(true);
+    expect(a.totais.liquido).toBe(777.47);
+  });
+
+  it("Pensão Militar pela alíquota de cada ano (9,5% em 2020, 10,5% em 2021) quando a ficha não traz os descontos", () => {
+    const fichas: FichaLida[] = [2020, 2021].map((ano) => ({ ano, sistema: "siappes" as const, linhas: [L("A01", doze(2627)), L("A03", doze(0)), L("A14", doze(341.51)), L("AL0", doze(157.62))] }));
+    const a = analisarAdicHab({ fichas, inicio: "2020-12-01", fim: "2021-01-31", hoje: "2026-11-27", estender: false, dados: { tipo: "formacao", documento: "BI 1", natalino: false } });
+    expect(a.memoria.map((m) => [m.mes, m.diferenca, m.pensao])).toEqual([[12, 315.24, 29.95], [1, 315.24, 33.1]]);
+    expect(a.plano!.devidos["Z02 - P MIL 7,5/9,5/10,5%"]!.map((v) => v.valor)).toEqual([29.95, 33.1]);
+  });
+
+  it("férias já pagas com o adicional devido não geram diferença; Fusex cobrado sobre o adicional 'não pago' vira pendência; FR0003 é atrasado", () => {
+    // mai: adicional zerado, mas as férias (1/3) e o Fusex já com os 315,24 do adicional; set: retroativo FR0003 de agosto
+    const fichas: FichaLida[] = [{ ano: 2022, sistema: "siappes", linhas: [L("A01", doze(2627)), L("A03", [315.24, 315.24, 315.24, 315.24, 0, 315.24, 315.24, 0, 315.24, 315.24, 315.24, 315.24]),
+      L("A14", doze(341.51)), L("AL0", doze(157.62)), L("AD2", [0, 0, 0, 0, 1147.12, 0, 0, 0, 0, 0, 0, 0]), L("FR0003", [0, 0, 0, 0, 0, 0, 0, 0, 315.24, 0, 0, 0])],
+      descontos: [L("Z01", [103.24, 103.24, 103.24, 103.24, 103.24, 103.24, 103.24, 93.78, 103.24, 103.24, 103.24, 103.24])] }];
+    const a = analisarAdicHab({ fichas, inicio: "2022-05-01", fim: "2022-08-31", hoje: "2026-11-27", dados: { tipo: "formacao", documento: "BI 1", natalino: false } });
+    expect(a.ferias).toEqual([]);
+    expect(a.pendencias.some((p) => /férias de MAIO\/2022 já foi pago/.test(p))).toBe(true);
+    expect(a.pendencias.some((p) => /MAIO\/2022, o Fusex da ficha foi cobrado/.test(p))).toBe(true);
+    expect(a.atrasados.map((x) => [x.mes, x.meses.map((m) => m.mes).join(",")])).toEqual([[9, "8"]]);
+    expect(a.memoria.filter((m) => m.diferenca > 0).map((m) => m.mes)).toEqual([5]);
+  });
+
   it("Mulatinho: estende o período, sugere a promoção, liga os dois atrasados e chega ao valor já conferido", () => {
     const a = analisarAdicHab({ fichas: mulatinho, inicio: "2023-08-03", fim: "2023-12-31", hoje: "2026-11-27", dataRequerimento: "2025-05-29",
       dados: { tipo: "aperfeicoamento", curso: "Curso de Residência Médica em Dermatologia", documento: "BI nº 123, do HGuN, de 1º JUL 24", percentualPedido: 45 } });
@@ -92,8 +167,12 @@ describe("análise do Adicional de Habilitação", () => {
     const a = analisarAdicHab({ fichas, inicio: "2020-07-01", fim: "2020-12-31", hoje: "2026-11-27", dados: { tipo: "formacao", documento: "BI 1" } });
     expect(a.atrasados.map((x) => [x.tipo, x.meses[0]?.mes])).toEqual([["estorno", 7]]);
     expect(a.memoria.find((m) => m.mes === 7)!.diferenca).toBe(315.24);
-    expect(a.dados.pensao).toBe(9.5);
+    expect(a.dados.pensaoPorAno).toEqual({ "2020": 9.5 });
     expect(a.dados.fusexDependentes).toBe(0.5);
+    // a cota de dependentes só nos meses em que a ficha mostra o desconto (ZM5 de set a dez)
+    expect(a.dados.mesesDependentes).toEqual(["2020-9", "2020-10", "2020-11", "2020-12"]);
+    expect(a.memoria.find((m) => m.mes === 8)!.dependente).toBe(0);
+    expect(a.memoria.find((m) => m.mes === 9)!.dependente).toBe(1.58);
     const dig = a.lancamentosDigitados.map((d) => [d.tipo, d.rubrica.slice(0, 3), d.mes, d.valor]);
     expect(dig).toContainEqual(["recebido", "A03", 7, 0]);
     expect(dig).toContainEqual(["devido", "Z01", 7, 9.46]);

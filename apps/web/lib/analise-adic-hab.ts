@@ -16,17 +16,22 @@
 import { calcular } from "@painel-ea/engine";
 import {
   CODIGOS_AH, ESPECIE_ADIC_HAB, planoAdicHab, percentualAH, RUBRICA_ADIC_HAB, RUBRICA_FERIAS, RUBRICA_FUSEX, RUBRICA_FUSEX_DEP, RUBRICA_NATAL,
-  RUBRICA_PMIL, RUBRICA_PMIL_15, TABELA_AH, type Alerta, type DadosAdicHab, type PlanoAdicHab,
+  RUBRICA_PMIL, RUBRICA_PMIL_15, TABELA_AH, dependentesNoMes, pensaoNoAno, type Alerta, type DadosAdicHab, type PlanoAdicHab,
 } from "./adic-hab";
 import { montarEntrada } from "./calculo";
 import type { FichaLida } from "./receitas";
 import { categoriasComSoldo, categoriaSoldo } from "./soldos";
 
 const CODIGOS_SOLDO = new Set(["NR0001", "A01"]);
-const CODIGOS_ATRASADO = new Set(["AR0003", "ER0003", "A23"]);
+const CODIGOS_ATRASADO = new Set(["AR0003", "ER0003", "FR0003", "A23"]);
+/** Soldo pago em atraso (mês de licenciamento, convocação ou afastamento pago depois). */
+const CODIGOS_SOLDO_ATRASADO = new Set(["AR0001", "ER0001", "FR0001"]);
+/** Adicional de férias pago no mês (o atrasado AR0092 fica para a pendência do plano). */
+const CODIGOS_FERIAS_FICHA = new Set(["NR0092", "AD2"]);
 /** Descontos guardados à parte nas fichas (lib/receitas DESCONTOS_GUARDADOS). */
 const CODIGOS_ESTORNO_AH = new Set(["G03", "DR0003"]);
 const CODIGOS_PMIL = new Set(["Z02", "ZKC", "ND0002", "ND0039"]);
+const CODIGOS_FUSEX = new Set(["Z01", "ND0001"]);
 const CODIGOS_FUSEX_DEP = new Set(["ZM5", "ZM7", "ND0011"]);
 /** Base do Fusex e da Pensão Militar: soldo, adicional de habilitação, adicional militar e adicional de compensação por disponibilidade. */
 const BASE_DESCONTOS = new Set(["NR0001", "A01", "NR0003", "A03", "NR0014", "A14", "NR0170", "AL0"]);
@@ -54,6 +59,12 @@ export interface EntradaAnaliseAdicHab {
   hoje: string;
   /** false: mantém o período pedido (não estende até o último mês com o percentual antigo). */
   estender?: boolean;
+  /** false: não apara os meses iniciais já pagos (na época ou por atrasado); o período começa no início do direito. */
+  aparar?: boolean;
+  /** Uso interno (2ª passada): o início do direito e os atrasados ligados a meses que ficaram antes do período aparado. */
+  inicioDireito?: string;
+  atrasadosAnteriores?: AtrasadoAnalisado[];
+  pendenciasAnteriores?: string[];
 }
 export interface LinhaMemoria {
   ano: number; mes: number; soldo: number | null; percentual: number; dias: number; diasMes: number;
@@ -69,6 +80,8 @@ export interface AtrasadoAnalisado {
 export interface NatalAnalisado { ano: number; diferenca: number; avos: number; avosMesesSoldo: number; pago13: number | null; base13: number | null; valor: number; explicacao: string }
 export interface AnaliseAdicHab {
   pronta: boolean;
+  /** Início do direito (pode diferir do início do período, quando os primeiros meses já foram pagos). */
+  inicioDireito: string | null;
   inicio: string | null; fimPedido: string | null; fim: string | null; fimSugerido: string | null;
   /** Último mês (até dezembro do ano anterior) em que as fichas ainda pagam o percentual antigo depois do fim pedido. */
   fimPossivel: string | null;
@@ -121,19 +134,28 @@ function porMes(fichas: FichaLida[], codigos: Set<string>, descontos = false) {
   return m;
 }
 
-/** Meses do 13º pagos no ano: o 13º (só a 2ª parcela, ou as duas) ÷ remuneração de dezembro × 12, quando dá um número inteiro de meses. */
-export function avosDo13(fichas: FichaLida[], ano: number): { avos: number; pago: number; base: number } | null {
+/**
+ * Meses do 13º pagos no ano: o 13º (só a 2ª parcela, ou as duas) ÷ remuneração de dezembro × 12, quando dá um número inteiro
+ * de meses. Se não fecha com dezembro, tenta a remuneração do mês em que a 2ª parcela foi paga (caso Márcio Barbosa: 13º pago
+ * em novembro, com o adicional, e dezembro sem o adicional). `adicional` é o adicional de habilitação contido nessa remuneração.
+ */
+export function avosDo13(fichas: FichaLida[], ano: number): { avos: number; pago: number; base: number; mesBase: number; adicional: number } | null {
   const f = fichas.filter((x) => x.ano === ano);
   if (!f.length) return null;
   const soma = (codigos: Set<string>, mes?: number) => centavos(f.flatMap((x) => x.linhas).filter((l) => codigos.has(l.codigo.trim().toUpperCase()))
     .reduce((s, l) => s + (mes ? l.meses[mes - 1] ?? 0 : l.meses.reduce((a, b) => a + b, 0)), 0));
-  const base = soma(BASE_13, 12);
-  if (base <= 0) return null;
+  const mesesNatal2 = [...new Set(f.flatMap((x) => x.linhas).filter((l) => NATAL_2.has(l.codigo.trim().toUpperCase()))
+    .flatMap((l) => l.meses.map((v, i) => (v ? i + 1 : 0)).filter(Boolean)))].sort((a, b) => b - a);
   // SIAPPES: a A85 é o 13º inteiro (o adiantamento A84 é descontado depois); SIPPES: as duas parcelas (NR0084 + NR0085)
   const siappes = f.every((x) => x.sistema === "siappes");
-  for (const pago of siappes ? [soma(NATAL_2)] : [centavos(soma(NATAL_2) + soma(NATAL_1)), soma(NATAL_2)]) {
-    const r = (pago / base) * 12;
-    if (pago > 0 && Math.abs(r - Math.round(r)) <= 0.05 && Math.round(r) >= 1 && Math.round(r) <= 12) return { avos: Math.round(r), pago, base };
+  for (const mesBase of [12, ...mesesNatal2.filter((m) => m !== 12)]) {
+    const base = soma(BASE_13, mesBase);
+    if (base <= 0) continue;
+    for (const pago of siappes ? [soma(NATAL_2)] : [centavos(soma(NATAL_2) + soma(NATAL_1)), soma(NATAL_2)]) {
+      const r = (pago / base) * 12;
+      if (pago > 0 && Math.abs(r - Math.round(r)) <= 0.05 && Math.round(r) >= 1 && Math.round(r) <= 12)
+        return { avos: Math.round(r), pago, base, mesBase, adicional: soma(CODIGOS_AH, mesBase) };
+    }
   }
   return null;
 }
@@ -228,7 +250,7 @@ export function analisarAdicHab(e: EntradaAnaliseAdicHab): AnaliseAdicHab {
   const faltas: string[] = [], pendencias: string[] = [], alertas: Alerta[] = [], conferir: string[] = [];
   const fichasAnos = [...new Set(fichas.map((f) => f.ano))].sort();
   const vazio: AnaliseAdicHab = { conferir,
-    pronta: false, inicio: e.inicio, fimPedido: e.fim, fim: e.fim, fimSugerido: null, fimPossivel: null, tipo: null, tipoNome: null, percentualRecebido: null,
+    pronta: false, inicioDireito: e.inicioDireito ?? e.inicio, inicio: e.inicio, fimPedido: e.fim, fim: e.fim, fimSugerido: null, fimPossivel: null, tipo: null, tipoNome: null, percentualRecebido: null,
     faixas: [], postos: [], postosSugeridos: false, natalino: [], ferias: [], atrasados: [], memoria: [],
     totais: { a03: 0, natal: 0, ferias: 0, fusex: 0, pensao: 0, pensao15: 0, dependente: 0, liquido: 0 },
     dados: e.dados, lancamentosDigitados: [], descontosDaFicha: { pensao: false, dependentes: false }, plano: null, faltas, pendencias, alertas, textos: { explicacao: null, documentos: [] }, fichasAnos,
@@ -260,7 +282,28 @@ export function analisarAdicHab(e: EntradaAnaliseAdicHab): AnaliseAdicHab {
     fimPossivel = ultimoDia(ano, mes);
   }
   if (e.estender !== false) fimSugerido = fimPossivel;
-  const fim = fimSugerido ?? fimPedido;
+  let fim = fimSugerido ?? fimPedido;
+  // fim do serviço (licenciamento, exclusão): se as fichas mostram o soldo parar antes do fim, a dívida para ali. Sem isso, os
+  // meses sem serviço seriam devidos pelo soldo da tabela. No último mês só com soldo atrasado, os dias vêm da proporção paga.
+  const soldoAtrasado = porMes(fichas, CODIGOS_SOLDO_ATRASADO);
+  let fimServico: string | null = null;
+  const fimAntesDoServico = fim;
+  {
+    const ini1 = k(+inicio.slice(0, 4), +inicio.slice(5, 7)), fi1 = k(+fim.slice(0, 4), +fim.slice(5, 7));
+    let ultimo = 0;
+    for (let m = fi1; m >= ini1; m--) if (soldoFicha.get(m) || soldoAtrasado.get(m)) { ultimo = m; break; }
+    const temFichas = (de1: number, ate: number) => { for (let m = de1; m <= ate; m++) if (!fichas.some((f) => f.ano === de(m).ano)) return false; return true; };
+    if (ultimo && ultimo < fi1 && temFichas(ultimo + 1, fi1)) {
+      const { ano, mes } = de(ultimo);
+      let dia = diasNoMes(ano, mes);
+      if (!soldoFicha.get(ultimo)) {
+        const anterior = [...Array(12).keys()].map((i) => soldoFicha.get(ultimo - 1 - i)).find(Boolean);
+        if (anterior) dia = Math.min(dia, Math.max(1, Math.round((soldoAtrasado.get(ultimo)! / anterior) * 30)));
+      }
+      fimServico = `${ano}-${dd(mes)}-${dd(dia)}`;
+      if (fimServico < fim && fimServico >= inicio) { fim = fimServico; if (fimSugerido) fimSugerido = fim; } else fimServico = null;
+    }
+  }
   const postosInformados = (e.dados.postos ?? []).filter((p) => categoriaSoldo(p.categoria) && /^\d{4}-\d{2}-\d{2}$/.test(p.desde));
   const postosFicha = postosInformados.length ? [] : postosPelaFicha(fichas, inicio, fim);
   const postos = postosInformados.length ? postosInformados : postosFicha;
@@ -269,8 +312,12 @@ export function analisarAdicHab(e: EntradaAnaliseAdicHab): AnaliseAdicHab {
   const avosNatal: Record<string, number> = { ...(e.dados.avosNatal ?? {}) };
   const do13: Record<number, ReturnType<typeof avosDo13>> = {};
   for (let ano = +inicio.slice(0, 4); ano <= +fim.slice(0, 4); ano++) {
-    do13[ano] = avosDo13(fichas, ano);
-    if (avosNatal[String(ano)] === undefined && do13[ano]) avosNatal[String(ano)] = do13[ano]!.avos;
+    const d = (do13[ano] = avosDo13(fichas, ano));
+    if (avosNatal[String(ano)] !== undefined || !d) continue;
+    // o 13º já foi pago sobre uma remuneração com o adicional devido (o da lei): não há diferença de natalino
+    const soldoBase = soldoFicha.get(k(ano, d.mesBase)) ?? 0;
+    const jaPago = d.mesBase !== 12 && soldoBase > 0 && d.adicional >= centavos((soldoBase * percentualAH(tipo, ultimoDia(ano, 12))) / 100) - 0.01;
+    avosNatal[String(ano)] = jaPago ? 0 : d.avos;
   }
   // Pensão Militar e Fusex de dependentes pelos descontos da ficha (quando guardados), no 1º mês do período que os tenha
   const ini0 = k(+inicio.slice(0, 4), +inicio.slice(5, 7)), fi0 = k(+fim.slice(0, 4), +fim.slice(5, 7));
@@ -284,31 +331,79 @@ export function analisarAdicHab(e: EntradaAnaliseAdicHab): AnaliseAdicHab {
     }
     return [...conta].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
   };
-  let pensao = e.dados.pensao, pensao15 = e.dados.pensao15, fusexDependentes = e.dados.fusexDependentes;
+  // Pensão Militar POR ANO (a alíquota muda: 9,5% em 2020, 10,5% a partir de 2021), lida nos meses de cada ano
+  let pensao15 = e.dados.pensao15, fusexDependentes = e.dados.fusexDependentes;
   let pensaoDaFicha = false, dependentesDaFicha = false;
-  const pPm = pctNoPeriodo(pmil);
-  if (pensao === undefined && pPm !== null) {
-    const op = [7.5, 9.5, 10.5].flatMap((p) => [{ p, mais: false, t: p }, { p, mais: true, t: p + 1.5 }]).find((o) => Math.abs(o.t - pPm) <= 0.1);
-    if (op) { pensao = op.p; pensao15 = op.mais; pensaoDaFicha = true; }
+  const pensaoPorAno: Record<string, number> = { ...(e.dados.pensaoPorAno ?? {}) };
+  if (e.dados.pensao === undefined && !e.dados.pensaoPorAno) {
+    for (let ano = +inicio.slice(0, 4); ano <= +fim.slice(0, 4); ano++) {
+      const conta = new Map<number, number>();
+      for (let m = k(ano, 1); m <= k(ano, 12); m++) if (pmil.get(m) && base.get(m)) {
+        const p = Math.round((pmil.get(m)! / base.get(m)!) * 1000) / 10;
+        conta.set(p, (conta.get(p) ?? 0) + 1);
+      }
+      const pAno = [...conta].sort((a, b) => b[1] - a[1])[0]?.[0];
+      if (pAno === undefined) continue;
+      const op = [7.5, 9.5, 10.5].flatMap((p) => [{ p, mais: false, t: p }, { p, mais: true, t: p + 1.5 }]).find((o) => Math.abs(o.t - pAno) <= 0.1);
+      if (!op) continue;
+      pensaoPorAno[String(ano)] = op.p;
+      if (op.mais) pensao15 = true;
+      pensaoDaFicha = true;
+    }
   }
+  // Fusex de dependentes: o percentual e os meses em que a ficha mostra o desconto (o roteiro: só nesses meses)
+  let mesesDependentes = e.dados.mesesDependentes;
   const pDep = pctNoPeriodo(dep);
   if (!fusexDependentes && pDep !== null) {
     const op = ([0.4, 0.5] as const).find((p) => Math.abs(p - pDep) <= 0.06);
-    if (op) { fusexDependentes = op; dependentesDaFicha = true; }
+    if (op) {
+      fusexDependentes = op; dependentesDaFicha = true;
+      mesesDependentes = [...dep.keys()].filter((m) => m >= ini0 && m <= fi0 && dep.get(m)! > 0).sort((a, b) => a - b).map((m) => `${de(m).ano}-${de(m).mes}`);
+    }
   }
-  const dados: DadosAdicHab = { ...e.dados, postos, avosNatal, ...(pensao !== undefined ? { pensao, pensao15 } : {}), ...(fusexDependentes ? { fusexDependentes } : {}) };
+  // adicional de férias já pago com o adicional de habilitação devido (1/3 da remuneração com ele): sem diferença naquele mês
+  let mesesFerias = e.dados.mesesFerias, feriasSemReflexo: number[] = [];
+  if (!mesesFerias?.length && e.dados.ferias !== false) {
+    const feriasFicha = porMes(fichas, CODIGOS_FERIAS_FICHA), remun = porMes(fichas, BASE_13);
+    const naFicha = [...feriasFicha.keys()].filter((m) => m >= ini0 && m <= fi0).sort((a, b) => a - b);
+    feriasSemReflexo = naFicha.filter((m) => {
+      const s = soldoFicha.get(m), pago = ahFicha.get(m) ?? 0, r = remun.get(m);
+      if (!s || !r) return false;
+      const devidoCheio = centavos((s * percentualAH(tipo, ultimoDia(de(m).ano, de(m).mes))) / 100);
+      return pago < devidoCheio - 0.01 && Math.abs(feriasFicha.get(m)! * 3 - (r - pago + devidoCheio)) <= 1.5;
+    });
+    if (feriasSemReflexo.length) mesesFerias = naFicha.filter((m) => !feriasSemReflexo.includes(m)).map((m) => `${de(m).ano}-${de(m).mes}`);
+  }
+  const dados: DadosAdicHab = { ...e.dados, postos, avosNatal,
+    ...(Object.keys(pensaoPorAno).length ? { pensaoPorAno } : {}), ...(pensao15 ? { pensao15 } : {}),
+    ...(fusexDependentes ? { fusexDependentes } : {}), ...(mesesDependentes ? { mesesDependentes } : {}),
+    ...(feriasSemReflexo.length ? (mesesFerias!.length ? { mesesFerias } : { ferias: false }) : {}) };
   const plano = planoAdicHab({ fichas, inicio, fim, dados, dataRequerimento: e.dataRequerimento, averbacao: e.averbacao, hoje });
   const porChave = new Map(plano.meses.map((m) => [k(m.ano, m.mes), m]));
   const ini = k(+inicio.slice(0, 4), +inicio.slice(5, 7)), fi = k(+fim.slice(0, 4), +fim.slice(5, 7));
-  const pensaoPct = [7.5, 9.5, 10.5].includes(dados.pensao ?? NaN) ? dados.pensao! : 10.5;
-  const depPct = dados.fusexDependentes === 0.4 || dados.fusexDependentes === 0.5 ? dados.fusexDependentes : 0;
+  /** Alíquotas do mês: a Pensão Militar do ano e a cota de dependentes só nos meses com o desconto. */
+  const pensaoDoMes = (m: number) => pensaoNoAno(dados, de(m).ano);
+  const depDoMes = (m: number) => dependentesNoMes(dados, de(m).ano, de(m).mes);
 
   // atrasados do adicional: ligados ao mês a que se referem
   const alocado = new Map<number, number>();
   const atrasados: AtrasadoAnalisado[] = [];
+  /** O último mês antes de `p` com valor no mapa. */
+  const ultimoAntes = (mapa: Map<number, number>, p: number) => { for (let m = p - 1; m >= p - 13; m--) if (mapa.get(m)) return { m, v: mapa.get(m)! }; return null; };
+  let inicioPelaFolha: { data: string; valor: number; ano: number; mes: number } | null = null;
   for (const [p, valor] of [...porMes(fichas, CODIGOS_ATRASADO)].filter(([p]) => p > ini && p <= fi + 12).sort((a, b) => a[0] - b[0])) {
     const { ano, mes } = de(p);
     const antes = [...porChave.values()].filter((m) => k(m.ano, m.mes) < p).sort((a, b) => k(b.ano, b.mes) - k(a.ano, a.mes));
+    // dias do próprio mês pagos em atraso (licenciamento/afastamento): sem soldo normal no mês e com o soldo atrasado na mesma
+    // proporção (caso Márcio Barbosa: AR0003 de 281,77 e AR0001 de 2.348,10 em JUN/2025 = 9/30 do mês, até o licenciamento)
+    const ahAnt = ultimoAntes(ahFicha, p), soldoAnt = ultimoAntes(soldoFicha, p), sAtr = soldoAtrasado.get(p) ?? 0;
+    if (!soldoFicha.get(p) && sAtr && ahAnt && soldoAnt && Math.abs(valor / ahAnt.v - sAtr / soldoAnt.v) <= 0.01) {
+      const dias = Math.round((valor / ahAnt.v) * 30), noPeriodo = porChave.get(p);
+      if (noPeriodo) alocado.set(p, centavos((alocado.get(p) ?? 0) + valor));
+      atrasados.push({ ano, mes, valor, tipo: noPeriodo ? "percentual-antigo" : "fora-do-periodo", meses: noPeriodo ? [{ ano, mes, valor }] : [],
+        explicacao: `R$ ${reais(valor)} ≈ ${dias}/30 do adicional (R$ ${reais(ahAnt.v)}), pago junto com o soldo atrasado dos mesmos dias (R$ ${reais(sAtr)}): são dias do próprio mês de ${mmm(ano, mes)}${noPeriodo ? "" : ", fora do período"}, não de um mês anterior.` });
+      continue;
+    }
     // diferença mensal de referência: a do mês anterior ao pagamento (no período, a do cálculo; fora dele, pela ficha e pela lei)
     const anterior = porChave.get(p - 1);
     const fichaAnterior = soldoFicha.get(p - 1) ? centavos((soldoFicha.get(p - 1)! * percentualAH(tipo, ultimoDia(de(p - 1).ano, de(p - 1).mes))) / 100 - (ahFicha.get(p - 1) ?? 0)) : 0;
@@ -339,6 +434,42 @@ export function analisarAdicHab(e: EntradaAnaliseAdicHab): AnaliseAdicHab {
         explicacao: `R$ ${reais(valor)} = ${diasPagos}/${zerado.diasMes} dias do adicional antigo (R$ ${reais(vizinho)}): é o pagamento atrasado de ${mmm(zerado.ano, zerado.mes)}, que na ficha está zerado.${v < valor ? ` Entra como recebido só a parte do período (${zerado.dias} dias: R$ ${reais(v)}).` : ""}` });
       continue;
     }
+    // pagamento atrasado do percentual antigo de VÁRIOS meses zerados seguidos (caso Márcio Barbosa: AR0003 de 2.370,06 em
+    // SET/2024 = 21 dias de JUN + JUL + AGO a 12%), preenchido do mês mais recente para trás; se o valor acaba no meio do
+    // 1º mês do período, os dias pagos mostram o dia em que o direito começou na folha
+    const refViz = ultimoAntes(ahFicha, p + 2);
+    const pctAntigo = refViz && soldoFicha.get(refViz.m) ? refViz.v / soldoFicha.get(refViz.m)! : 0;
+    const zerados: (typeof plano.meses)[number][] = [];
+    for (const m of antes) {
+      if (m.recebido !== 0 || (alocado.get(k(m.ano, m.mes)) ?? 0) !== 0) { if (zerados.length) break; continue; }
+      if (zerados.length && k(zerados.at(-1)!.ano, zerados.at(-1)!.mes) !== k(m.ano, m.mes) + 1) break;
+      zerados.push(m);
+    }
+    if (pctAntigo > 0 && zerados.length > 1 && valor > (refViz?.v ?? 0) * 1.02) {
+      let resto = valor;
+      const alvo: { ano: number; mes: number; valor: number }[] = [];
+      for (const m of zerados) {
+        if (resto < 0.01) break;
+        const cheio = (m.soldo ?? soldoFicha.get(k(m.ano, m.mes)) ?? 0) * pctAntigo;
+        const v = centavos(Math.min(resto, (cheio * m.dias) / m.diasMes));
+        if (v <= 0) break;
+        alvo.push({ ano: m.ano, mes: m.mes, valor: v });
+        resto = centavos(resto - v);
+      }
+      if (resto <= 0.05 && alvo.length > 1) {
+        for (const a of alvo) alocado.set(k(a.ano, a.mes), centavos((alocado.get(k(a.ano, a.mes)) ?? 0) + a.valor));
+        const primeiro = alvo.at(-1)!, mPrim = porChave.get(k(primeiro.ano, primeiro.mes))!;
+        const cheioPrim = ((mPrim.soldo ?? 0) * pctAntigo) / mPrim.diasMes;
+        const diasPagos = cheioPrim ? Math.round(primeiro.valor / cheioPrim) : mPrim.dias;
+        if (k(primeiro.ano, primeiro.mes) === ini && diasPagos < mPrim.dias) {
+          const data = `${primeiro.ano}-${dd(primeiro.mes)}-${dd(mPrim.diasMes - diasPagos + 1)}`;
+          if (data > inicio) inicioPelaFolha = { data, valor, ano, mes };
+        }
+        atrasados.push({ ano, mes, valor, tipo: "percentual-antigo", meses: alvo.reverse(),
+          explicacao: `R$ ${reais(valor)} = adicional de ${String(Math.round(pctAntigo * 1000) / 10).replace(".", ",")}% de ${alvo.map((a) => mmm(a.ano, a.mes)).join(", ")} (${diasPagos} dias de ${MESES[primeiro.mes - 1]}): pagamento atrasado desses meses, que na ficha estão zerados.` });
+        continue;
+      }
+    }
     if (p > fi && !antes.length) continue;
     atrasados.push({ ano, mes, valor, tipo: "indefinido", meses: [],
       explicacao: `R$ ${reais(valor)} não corresponde a meses inteiros da diferença nem ao adicional antigo de um mês: confira no demonstrativo a que meses se refere e lance o recebido em "Lançar valor recebido".` });
@@ -367,12 +498,25 @@ export function analisarAdicHab(e: EntradaAnaliseAdicHab): AnaliseAdicHab {
     const diferenca = centavos(Math.max(0, (m.diferenca ?? 0) - atrasado));
     const z = (pct: number) => (dados.descontos === false ? 0 : centavos((diferenca * pct) / 100));
     const natal = m.mes === 12 ? natalPorAno.get(m.ano) ?? 0 : 0, ferias = feriasPorMes.get(k(m.ano, m.mes)) ?? 0;
-    const fusex = z(3), pensao = z(pensaoPct), pensao15 = dados.pensao15 ? z(1.5) : 0, dependente = depPct ? z(depPct) : 0;
+    const fusex = z(3), pensao = z(pensaoDoMes(k(m.ano, m.mes))), pensao15 = dados.pensao15 ? z(1.5) : 0, dependente = z(depDoMes(k(m.ano, m.mes)));
     return { ano: m.ano, mes: m.mes, soldo: m.soldo, percentual: m.percentual, dias: m.dias, diasMes: m.diasMes, devido: m.devido ?? 0, recebidoFicha: m.recebido, atrasado, diferenca,
       natal, ferias, fusex, pensao, pensao15, dependente, liquido: centavos(diferenca + natal + ferias - fusex - pensao - pensao15 - dependente) };
   });
   const soma = (c: keyof LinhaMemoria) => centavos(memoria.reduce((s, l) => s + (l[c] as number), 0));
   const totais = { a03: soma("diferenca"), natal: soma("natal"), ferias: soma("ferias"), fusex: soma("fusex"), pensao: soma("pensao"), pensao15: soma("pensao15"), dependente: soma("dependente"), liquido: soma("liquido") };
+
+  // o atrasado mostra que o direito começou depois do início informado: refaz a partir desse dia
+  if (inicioPelaFolha) return analisarAdicHab({ ...e, inicio: inicioPelaFolha.data, pendenciasAnteriores: [...(e.pendenciasAnteriores ?? []),
+    `O adicional atrasado de R$ ${reais(inicioPelaFolha.valor)} pago em ${mmm(inicioPelaFolha.ano, inicioPelaFolha.mes)} cobre o 1º mês só a partir de ${br(inicioPelaFolha.data)}: a análise considerou o direito desde esse dia (e não ${br(inicio)}). Confira a data da convocação ou da apresentação.`] });
+  // os primeiros meses já foram pagos (na época ou por atrasado): o período da dívida começa no 1º mês com diferença
+  const primeiroDevido = memoria.findIndex((l) => l.liquido > 0.005 || l.diferenca > 0.005);
+  if (e.aparar !== false && primeiroDevido > 0) {
+    const { ano: a0, mes: m0 } = memoria[primeiroDevido]!, novo = k(a0, m0);
+    return analisarAdicHab({ ...e, inicio: `${a0}-${dd(m0)}-01`, aparar: false, inicioDireito: e.inicioDireito ?? inicio,
+      atrasadosAnteriores: [...(e.atrasadosAnteriores ?? []), ...atrasados.filter((x) => x.meses.length && x.meses.every((m) => k(m.ano, m.mes) < novo))],
+      pendenciasAnteriores: [...(e.pendenciasAnteriores ?? []), `De ${br(inicio)} a ${br(ultimoDia(de(novo - 1).ano, de(novo - 1).mes))} o adicional já foi pago (na época ou por atrasado): o período da dívida começa em ${mmm(a0, m0)}.`] });
+  }
+  pendencias.push(...(e.pendenciasAnteriores ?? []));
 
   // lançamentos digitados: o A03 inteiro do mês (ficha + atrasado − estorno) e os descontos do atrasado (recebidos) ou do estorno (devidos)
   const lancamentosDigitados: AnaliseAdicHab["lancamentosDigitados"] = [];
@@ -382,7 +526,7 @@ export function analisarAdicHab(e: EntradaAnaliseAdicHab): AnaliseAdicHab {
     const { ano, mes } = de(m);
     lancamentosDigitados.push({ tipo: "recebido", ano, mes, rubrica: RUBRICA_ADIC_HAB, valor: centavos(Math.max(0, (ahFicha.get(m) ?? 0) + v)) });
     if (dados.descontos === false) continue;
-    const pcts: [string, number][] = [[RUBRICA_FUSEX, 3], [RUBRICA_PMIL, pensaoPct], ...(dados.pensao15 ? [[RUBRICA_PMIL_15, 1.5] as [string, number]] : []), ...(depPct ? [[RUBRICA_FUSEX_DEP, depPct] as [string, number]] : [])];
+    const pcts: [string, number][] = [[RUBRICA_FUSEX, 3], [RUBRICA_PMIL, pensaoDoMes(m)], ...(dados.pensao15 ? [[RUBRICA_PMIL_15, 1.5] as [string, number]] : []), ...(depDoMes(m) ? [[RUBRICA_FUSEX_DEP, depDoMes(m)] as [string, number]] : [])];
     for (const [rubrica, pct] of pcts) {
       if (v > 0) lancamentosDigitados.push({ tipo: "recebido", ano, mes, rubrica, valor: centavos((v * pct) / 100) });
       else lancamentosDigitados.push({ tipo: "devido", ano, mes, rubrica, valor: centavos(devidoAuto(rubrica, m) + (-v * pct) / 100) });
@@ -399,14 +543,18 @@ export function analisarAdicHab(e: EntradaAnaliseAdicHab): AnaliseAdicHab {
   }
   // percentual recebido: o adicional pago ÷ soldo, num mês cheio com ficha
   const mesRef = plano.meses.find((m) => m.recebido > 0 && soldoFicha.get(k(m.ano, m.mes)));
-  const percentualRecebido = mesRef ? Math.round((mesRef.recebido / soldoFicha.get(k(mesRef.ano, mesRef.mes))!) * 1000) / 10 : null;
+  // sem mês pago no período (só meses não pagos, como no caso Márcio Barbosa): o mês pago mais próximo, antes ou depois
+  const foraRef = mesRef ? null : [...Array(12).keys()].flatMap((i) => [ini - 1 - i, fi + 1 + i]).find((m) => ahFicha.get(m) && soldoFicha.get(m));
+  const percentualRecebido = mesRef ? Math.round((mesRef.recebido / soldoFicha.get(k(mesRef.ano, mesRef.mes))!) * 1000) / 10
+    : foraRef ? Math.round((ahFicha.get(foraRef)! / soldoFicha.get(foraRef)!) * 1000) / 10 : null;
   for (const f of faixas) f.diferenca = percentualRecebido === null ? null : Math.round((f.percentual - percentualRecebido) * 10) / 10;
 
   // natalino explicado
   const natalino: NatalAnalisado[] = plano.natalino.map((n) => {
     const d13 = do13[n.ano] ?? null;
     return { ano: n.ano, diferenca: n.diferenca, avos: n.avos, avosMesesSoldo: n.avosSugeridos, pago13: d13?.pago ?? null, base13: d13?.base ?? null, valor: n.valor,
-      explicacao: d13 ? `O 13º de ${n.ano} foi pago com ${d13.avos}/12 (R$ ${reais(d13.pago)} sobre a remuneração de dezembro de R$ ${reais(d13.base)}), sem o novo percentual: diferença de dezembro R$ ${reais(n.diferenca)} × ${n.avos}/12.`
+      explicacao: d13 && n.avos === 0 ? `O 13º de ${n.ano} (R$ ${reais(d13.pago)}) foi pago com ${d13.avos}/12 sobre a remuneração de ${MESES[d13.mesBase - 1]}/${n.ano} (R$ ${reais(d13.base)}), que já trazia o adicional devido (R$ ${reais(d13.adicional)}): não há diferença de natalino.`
+        : d13 ? `O 13º de ${n.ano} foi pago com ${d13.avos}/12 (R$ ${reais(d13.pago)} sobre a remuneração de dezembro de R$ ${reais(d13.base)}), sem o novo percentual: diferença de dezembro R$ ${reais(n.diferenca)} × ${n.avos}/12.`
         : `Diferença de dezembro R$ ${reais(n.diferenca)} × ${n.avos}/12 (meses com soldo na ficha; o 13º pago não foi identificado na ficha: confira).` };
   });
   for (let ano = +inicio.slice(0, 4); ano <= +fim.slice(0, 4); ano++) {
@@ -426,8 +574,17 @@ export function analisarAdicHab(e: EntradaAnaliseAdicHab): AnaliseAdicHab {
   else if (fimPossivel) pendencias.push(`As fichas mostram o percentual antigo até ${br(fimPossivel)}, depois do fim pedido (${br(fimPedido)}). O cálculo segue o pedido; se a OM aditar o requerimento, marque a extensão do período.`);
   if (!postosInformados.length && postos.length) pendencias.push(`Posto e promoções sugeridos pelo soldo das fichas: ${postos.map((p) => `${categoriaSoldo(p.categoria)!.nome} desde ${br(p.desde)}`).join("; ")}. Confira com as promoções do militar.`);
   const temDescontos = fichas.some((f) => f.descontos?.length);
-  if (dados.pensao === undefined && dados.descontos !== false) pendencias.push(`Pensão Militar: 10,5% (o padrão). ${temDescontos ? "A alíquota não foi identificada nos descontos da ficha" : "As fichas não trazem os descontos"}: se o militar contribui com 7,5% ou 9,5% (ou mais 1,5%), ajuste no quadro do adicional.`);
-  if (!depPct && !temDescontos && dados.descontos !== false) pendencias.push("Fusex de dependentes (0,4% ou 0,5%): não incluído. Se a ficha mostrar o desconto de dependente (ZM5/ZM7/ND0011), marque no quadro do adicional.");
+  // conferência cruzada: Fusex da ficha já cobrado sobre o adicional devido num mês "não pago" = adicional pago com outro código
+  const fusexFicha = porMes(fichas, CODIGOS_FUSEX, true);
+  const suspeitos = memoria.filter((l) => {
+    const m = k(l.ano, l.mes), fx = fusexFicha.get(m), b = base.get(m);
+    return l.diferenca > 0.005 && l.dias === l.diasMes && fx && b && Math.abs(fx - centavos(((b + l.diferenca) * 3) / 100)) <= 0.05 && Math.abs(fx - centavos((b * 3) / 100)) > 0.05;
+  });
+  if (suspeitos.length) pendencias.push(`Em ${suspeitos.map((l) => mmm(l.ano, l.mes)).join(", ")}, o Fusex da ficha foi cobrado como se o adicional devido tivesse sido pago: confira se ele foi pago com outro código (o cálculo o trata como não pago).`);
+  if (feriasSemReflexo.length) pendencias.push(`O adicional de férias de ${feriasSemReflexo.map((m) => mmm(de(m).ano, de(m).mes)).join(", ")} já foi pago com o adicional de habilitação devido (1/3 da remuneração com ele): sem diferença de férias nesse mês.`);
+  if (fimServico) pendencias.push(`As fichas mostram o soldo até ${br(fimServico)} (licenciamento ou desligamento): o período vai até esse dia, e não até ${br(fimAntesDoServico)}. Confira a data no BI.`);
+  if (dados.pensao === undefined && !pensaoDaFicha && dados.descontos !== false) pendencias.push(`Pensão Militar pela alíquota da lei de cada ano (9,5% em 2020; 10,5% a partir de 2021). ${temDescontos ? "A alíquota não foi identificada nos descontos da ficha" : "As fichas não trazem os descontos"}: se o militar contribui também com 1,5%, marque no quadro do adicional.`);
+  if (!dados.fusexDependentes && !temDescontos && dados.descontos !== false) pendencias.push("Fusex de dependentes (0,4% ou 0,5%): não incluído. Se a ficha mostrar o desconto de dependente (ZM5/ZM7/ND0011), marque no quadro do adicional.");
   const nao = plano.alertas.filter((a) => a.codigo !== "POSSIVEL_DUPLICIDADE" && a.codigo !== "SOLDO_FICHA");
   alertas.push(...nao);
   pendencias.push(...plano.pendencias.filter((p) => !/^Confirme o posto|^Confira a Pensão Militar/.test(p)));
@@ -435,15 +592,31 @@ export function analisarAdicHab(e: EntradaAnaliseAdicHab): AnaliseAdicHab {
   // explicação sugerida (até 800 caracteres)
   const faixasTxt = faixas.map((f) => `${f.percentual}% de ${curta(f.de)} a ${curta(f.ate)}`).join(", ");
   const retro = atrasados.filter((a) => a.tipo === "majoracao" || a.tipo === "percentual-antigo");
-  let explicacao = `O(a) militar concluiu com aproveitamento ${dados.curso?.trim() ? `o ${dados.curso.trim()}` : "o curso"}, equivalente a curso de ${TABELA_AH[tipo].nome.toLowerCase()} para fins do adicional de habilitação${dados.documento?.trim() ? ` (${dados.documento.trim()})` : ""}, com direito a contar de ${curta(inicio)}.`
-    + (percentualRecebido !== null ? ` À época recebeu o adicional de ${String(percentualRecebido).replace(".", ",")}%, e a diferença não foi paga no exercício.` : "")
+  const inicioDireito = e.inicioDireito ?? inicio;
+  const pctTxt = (p: number) => `${String(p).replace(".", ",")}%`;
+  const intro = `O(a) militar concluiu com aproveitamento ${dados.curso?.trim() ? `o ${dados.curso.trim()}` : "o curso"}, equivalente a curso de ${TABELA_AH[tipo].nome.toLowerCase()} para fins do adicional de habilitação${dados.documento?.trim() ? ` (${dados.documento.trim()})` : ""}, com direito a contar de ${curta(inicioDireito)}.`;
+  const reflexos = `${totais.natal ? ", com reflexo no adicional natalino" : ""}${totais.ferias ? `${totais.natal ? " e" : ", com reflexo"} no adicional de férias` : ""}`;
+  let explicacao: string;
+  if (percentualRecebido !== null && faixas.every((f) => f.diferenca === 0)) {
+    // não é majoração: o percentual da lei foi pago, mas faltou o pagamento de alguns meses (caso Márcio Barbosa)
+    const devidos = memoria.filter((l) => l.diferenca > 0.005);
+    const lista = devidos.length > 4 ? `${mmm(devidos[0]!.ano, devidos[0]!.mes)} a ${mmm(devidos.at(-1)!.ano, devidos.at(-1)!.mes)}` : devidos.map((l) => mmm(l.ano, l.mes)).join(", ");
+    const anteriores = (e.atrasadosAnteriores ?? []).filter((a) => a.tipo === "percentual-antigo");
+    const outros = atrasados.filter((a) => a.tipo === "fora-do-periodo");
+    const natal0 = natalino.filter((n) => n.valor === 0 && n.pago13);
+    explicacao = intro
+      + ` O adicional de ${pctTxt(percentualRecebido)} foi pago na folha${anteriores.length ? ` (${anteriores.map((a) => `${a.meses.length > 1 ? `${MESES[a.meses[0]!.mes - 1]} a ${mmm(a.meses.at(-1)!.ano, a.meses.at(-1)!.mes)}` : mmm(a.meses[0]!.ano, a.meses[0]!.mes)} pelo atrasado de ${mmm(a.ano, a.mes)}`).join("; ")})` : ""}, exceto em ${lista}, sem acerto posterior${outros.length ? ` (o atrasado de ${outros.map((a) => mmm(a.ano, a.mes)).join(", ")} refere-se a outros dias)` : ""}.`
+      + (natal0.length ? ` O 13º de ${natal0.map((n) => n.ano).join(", ")} já foi pago com o adicional.` : "")
+      + ` Resta o adicional de ${lista}${reflexos}, deduzidos os descontos de Fusex e Pensão Militar.`;
+  } else explicacao = intro
+    + (percentualRecebido !== null ? ` À época recebeu o adicional de ${pctTxt(percentualRecebido)}, e a diferença não foi paga no exercício.` : "")
     + ` Pela Lei nº 13.954/2019 (Anexo III), o percentual devido foi de ${faixasTxt}.`
     + (retro.length ? ` Parte foi paga depois em folha (${retro.map((a) => mmm(a.ano, a.mes)).join(", ")}) e foi abatida.` : "")
-    + ` Resta a diferença de ${curta(inicio)} a ${curta(fim)}${totais.natal ? ", com reflexo no adicional natalino" : ""}${totais.ferias ? `${totais.natal ? " e" : ", com reflexo"} no adicional de férias` : ""}, deduzidos os descontos de Fusex e Pensão Militar.`;
+    + ` Resta a diferença de ${curta(inicio)} a ${curta(fim)}${reflexos}, deduzidos os descontos de Fusex e Pensão Militar.`;
   if (explicacao.length > 800) explicacao = `${explicacao.slice(0, 797)}...`;
 
   return {
-    conferir, pronta: true, inicio, fimPedido, fim, fimSugerido, fimPossivel, tipo, tipoNome: TABELA_AH[tipo].nome, percentualRecebido, faixas,
+    conferir, pronta: true, inicioDireito, inicio, fimPedido, fim, fimSugerido, fimPossivel, tipo, tipoNome: TABELA_AH[tipo].nome, percentualRecebido, faixas,
     postos: postos.map((p) => ({ ...p, nome: categoriaSoldo(p.categoria)!.nome })), postosSugeridos: !postosInformados.length && postos.length > 0,
     natalino, ferias: plano.ferias, atrasados, memoria, totais, dados, lancamentosDigitados, descontosDaFicha: { pensao: pensaoDaFicha, dependentes: dependentesDaFicha }, plano, faltas, pendencias, alertas,
     textos: { explicacao, documentos: plano.textos.documentos }, fichasAnos,
