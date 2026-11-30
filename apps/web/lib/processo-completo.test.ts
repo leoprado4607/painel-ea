@@ -108,3 +108,28 @@ describe("processo completo do Adicional de Férias", () => {
     expect(l.periodo).toEqual({ inicio: "2025-12-01", fim: "2025-12-31" });
   });
 });
+
+describe("processo completo das férias proporcionais (Sd EV licenciado)", () => {
+  // trechos de um processo real (anonimizado): requerimento digitalizado, BI de averbação e de reconhecimento pesquisáveis
+  const pecas: Peca[] = [
+    { nome: "0. Capa do Processo 64036.000222_2025-00.pdf", tipo: "texto", texto: "MINISTÉRIO DA DEFESA PROCESSO NUP\nBASE ADMINISTRATIVA DA GUARNIÇÃO DE NATAL 64036.000222/2025-00" },
+    { nome: "1. Requerimento-008.pdf", tipo: "imagem" },
+    { nome: "10. Outro-BI de averbação (pesquisável).pdf", tipo: "texto", texto: "(Continuação do BI Nr 46, de 11/03/2026, do(a) 7º BE Cmb) Pag nº 457\nGuarda do Quartel" },
+    { nome: "11. Informação de Requerimento-17-S1_7º BECmb.pdf", tipo: "texto",
+      texto: "Inf. de Requerimento nº 17-S1/7º BECmb\n1. Requerimento em que o Ex militar FULANO pleiteia o pagamento proporcional do adicional e indenização de férias, por ter prestado o Serviço Militar obrigatório no período de março de 2020 a fevereiro de 2021.\n - Data de praça: 1º MAR 20\n - Data de licenciamento: 19 FEV 21" },
+    { nome: "13. Outro-BI de reconhecimento de dívida (pesquisável).pdf", tipo: "texto",
+      texto: "Requerimento NUP: 64036.000111/2025-11\nData do Requerimento: 10 DEZ 25\nRequerimento NUP: 64036.000222/2025-00\nData do Requerimento: 16 DEZ 25\nNUP da DEA: 64036.000222/2025-00" },
+  ];
+  it("Indenização: datas de praça e licenciamento, requerimento pelo NUP e averbação pelo cabeçalho do BI", () => {
+    const l = lerProcesso(pecas, "indeniz-ferias");
+    expect(l.indenizFerias).toEqual({ inicioPeriodo: "2020-03-01", dataExclusao: "2021-02-19", motivo: "licenciamento" });
+    expect(l.periodo).toEqual({ inicio: "2020-03-01", fim: "2021-02-19" });
+    expect(l.dataRequerimento).toBe("2025-12-16");
+    expect(l.averbacao).toEqual({ documento: "BI", numero: "46", data: "2026-03-11" });
+  });
+  it("Adicional: modo proporcional", () => {
+    const l = lerProcesso(pecas, "adic-ferias");
+    expect(l.adicFerias).toEqual({ modo: "proporcional", inicioPeriodo: "2020-03-01", dataExclusao: "2021-02-19", motivo: "licenciamento" });
+    expect(l.periodo).toEqual({ inicio: "2020-03-01", fim: "2021-02-19" });
+  });
+});

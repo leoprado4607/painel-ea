@@ -14,6 +14,8 @@ import {
   fichasLidasDosDocumentos, fichasLidasValidas, mesclarFichasLidas, preencherReceitas, receitasDoPeriodo, tabelaCorrespondencia,
 } from "@/lib/receitas";
 import { sessao } from "@/lib/sessao";
+import { textoBoletim } from "@/lib/averbacao";
+import { gravarTextosVerso, textosSugeridos } from "@/lib/textos-verso";
 import { CODIGOS_COMPL_SAL_MIN, complSalMinAutomatico, planoComplSalMin } from "@/lib/compl-sal-min";
 import { auxFardAutomatico, CODIGOS_AUX_FARD, dadosAuxFard, planoAuxFard, rubricasAuxFard } from "@/lib/aux-fard";
 import { CODIGOS_GRAT_REP, dadosGratRep, gratRepAutomatico, planoGratRep, rubricasGratRep } from "@/lib/grat-rep";
@@ -260,6 +262,25 @@ export async function gravarRecebidos(processoId: string, docs: DocumentoExtraid
   }
 }
 
+/** Grava no verso os textos sugeridos pelo cálculo das férias proporcionais (o operador ainda pode editá-los no quadro). */
+async function textosIniciaisFerias(supabase: Awaited<ReturnType<typeof sessao>>["supabase"], id: string) {
+  const { data: p } = await supabase.from("processo")
+    .select("especie_divida, complementos, periodo_inicio, periodo_fim, fichas_lidas, data_requerimento, documento_averbacao, adt_numero, adt_boletim, bi_numero, bi_data, om_averbacao")
+    .eq("id", id).maybeSingle();
+  if (!p) return;
+  const entrada = {
+    fichas: fichasLidasValidas(p.fichas_lidas), dataRequerimento: p.data_requerimento, periodoInicio: p.periodo_inicio, periodoFim: p.periodo_fim,
+    averbacao: textoBoletim(p), hoje: new Date().toISOString().slice(0, 10),
+  };
+  const textos = indenizFeriasAutomatico(p)
+    ? planoIndenizFerias({ ...entrada, dados: dadosIndenizFerias(p.complementos) }).textos
+    : adicFeriasAutomatico(p) ? planoAdicFerias({ ...entrada, dados: dadosAdicFerias(p.complementos) }).textos : null;
+  if (!textos?.explicacao) return;
+  const complementos: Record<string, unknown> = { ...((p.complementos as object) ?? {}) };
+  gravarTextosVerso({ complementos, quadro: {}, sugeridos: textosSugeridos(textos), editados: null, usar: true });
+  await supabase.from("processo").update({ complementos }).eq("id", id);
+}
+
 /** Peças de texto do processo completo (campo "processo", JSON vindo do navegador), validadas e lidas. */
 function lerProcessoDoFormulario(form: FormData, especie: "aux-fard" | "grat-rep" | "adic-hab" | "adic-ferias" | "indeniz-ferias") {
   const bruto = form.get("processo");
@@ -329,6 +350,8 @@ export async function criarProcessoDeDocumentos(_: { erro?: string } | undefined
     if (e3) return { erro: e3.message };
     // com o período (mês do 2º fato) já lido, a A56/A57 e os valores do quadro entram de uma vez
     if (leitura?.periodo) await preencherReceitas(supabase, p.id);
+    // férias proporcionais (Indenização ou Adicional proporcional): explicação e documentos do verso já sugeridos
+    if (leitura?.indenizFerias || leitura?.adicFerias?.modo === "proporcional") await textosIniciaisFerias(supabase, p.id);
     // ?conferir=banco: a aba Informações abre o aviso para conferir os dados bancários com o Requerimento
     destino = card?.id === "adic-hab" ? `/processos/${p.id}/analise` : `/processos/${p.id}/dados?conferir=banco`;
   } catch (e) {

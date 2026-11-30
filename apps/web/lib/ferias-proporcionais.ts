@@ -176,10 +176,12 @@ export function planoFeriasProporcionais(entrada: {
   // meses proporcionais
   const contagem = inicio && fim && fim >= inicio ? contarMeses(inicio, fim) : null;
   const periodosIntegrais = Math.max(0, Math.floor(dados.periodosIntegrais ?? 0));
+  // até 12 meses contados (11 meses e fração de 15 dias = 12/12, o período inteiro do serviço militar inicial); acima
+  // disso, só os meses do período aquisitivo em curso (os períodos completos são informados à parte)
   let mesesPelasDatas = contagem ? mesesContados(contagem) : null;
-  if (mesesPelasDatas !== null && mesesPelasDatas >= 12) {
-    alertas.push({ codigo: "PERIODO_INTEGRAL", descricao: `O período tem ${mesesPelasDatas} meses: confira se as férias do período completo foram gozadas (informe-as como período integral, se não foram) e use como início o do período aquisitivo em curso.` });
-    mesesPelasDatas = mesesPelasDatas % 12;
+  if (mesesPelasDatas !== null && mesesPelasDatas > 12) {
+    alertas.push({ codigo: "PERIODO_INTEGRAL", descricao: `O período tem ${mesesPelasDatas} meses: confira se as férias dos períodos completos foram gozadas (informe os não gozados em "Períodos integrais") e, de preferência, use como início o do período aquisitivo em curso.` });
+    mesesPelasDatas = ((mesesPelasDatas - 1) % 12) + 1;
   }
   const corrigido = Number.isFinite(dados.meses) && dados.meses! >= 0 && dados.meses! <= 12;
   const meses = corrigido ? Math.round(dados.meses!) : mesesPelasDatas;

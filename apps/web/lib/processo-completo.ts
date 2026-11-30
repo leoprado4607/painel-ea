@@ -126,6 +126,16 @@ export function lerProcesso(pecas: Peca[], especie: "aux-fard" | "grat-rep" | "a
     }
   }
 
+  // sem requerimento com texto: "Requerimento NUP: 64036.007847/2025-57 Data do Requerimento: 16 DEZ 25", do BI de
+  // reconhecimento da dívida (lista de vários requerentes: só o trecho do NUP deste processo)
+  if (!dataRequerimento && nup) {
+    const nupRe = nup.replace(/[./-]/g, (c) => `\\${c}`);
+    for (const p of comTexto) {
+      const m = new RegExp(String.raw`NUP:? ${nupRe}\W{0,3}DATA DO REQUERIMENTO:? (?:${DATA})`).exec(T(p));
+      if (m) { dataRequerimento = primeiraData(m[0].slice(m[0].indexOf("DATA DO"))); if (dataRequerimento) { usar(p, "data do requerimento (pelo NUP)"); break; } }
+    }
+  }
+
   // averbação: "publicado para averbação no BI nº 29, de 12 de fevereiro de 2026"
   let averbacao: LeituraProcesso["averbacao"] = null;
   for (const p of [...infos, ...comTexto]) {
@@ -142,6 +152,14 @@ export function lerProcesso(pecas: Peca[], especie: "aux-fard" | "grat-rep" | "a
     const p = pecas.find((x) => /AVERBA/.test(nomeNormal(x)) && /BI N\w* ?\d/.test(nomeNormal(x)));
     const m = p && /BI N\w* ?(\d{1,3})/.exec(nomeNormal(p));
     if (p && m) { averbacao = { documento: "BI", numero: m[1]!, data: primeiraData(nomeNormal(p).slice(m.index + m[0].length)) }; usar(p, `averbação no BI ${m[1]}`); }
+  }
+  if (!averbacao) {
+    // peça "BI de averbação" pesquisável: o cabeçalho "(Continuação do BI Nr 46, de 11/03/2026, do(a) 7º BE Cmb)"
+    for (const p of comTexto.filter((x) => /AVERBA/.test(nomeNormal(x)))) {
+      const m = new RegExp(String.raw`BI N\w{0,2} (\d{1,3}),? DE (?:${DATA})`).exec(T(p));
+      const data = m ? primeiraData(m[0].slice(m[0].indexOf(" DE ") + 4)) : null;
+      if (m && data) { averbacao = { documento: "BI", numero: m[1]!, data }; usar(p, `averbação no BI ${m[1]}`); break; }
+    }
   }
 
   // 2º fato (promoção): data e posto, perto da palavra "promoção"

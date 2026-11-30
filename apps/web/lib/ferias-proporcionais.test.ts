@@ -77,6 +77,30 @@ describe("Férias proporcionais", () => {
     expect(p.textos.explicacao).toContain("Faz jus ao adicional de férias proporcional, de um terço da remuneração na proporção de 10/12");
   });
 
+  it("2ª baixa: 11 meses e 19 dias contam 12/12, com base em janeiro (SIPPES)", () => {
+    const f2021b: FichaLida = {
+      ano: 2021, sistema: "sippes", linhas: [
+        linha("NR0001", "SOLDO", { 1: 1078 }), linha("NR0170", "AD C DISP MIL", { 1: 53.9 }),
+        linha("AR0001", "SOLDO", { 2: 682.73 }), linha("AR0170", "AD C DISP MIL", { 2: 34.14 }),
+      ],
+    };
+    const d = { ...dados, dataExclusao: "2021-02-19" };
+    const e = { ...entrada, fichas: [f2020, f2021b], periodoFim: "2021-02-19" };
+    const p = planoIndenizFerias({ ...e, dados: d });
+    expect(p.contagem).toEqual({ meses: 11, dias: 19 });
+    expect(p.meses).toBe(12);
+    expect(p.mesReferencia).toEqual({ ano: 2021, mes: 1 });
+    expect(p.remuneracao).toBe(1131.9);
+    expect(p.devido).toBe(1131.9);
+    expect(p.alertas.map((a) => a.codigo)).toEqual([]);
+    expect(p.textos.explicacao).toContain("com doze meses de efetivo serviço");
+    expect(planoAdicFerias({ ...e, dados: { ...d, modo: "proporcional" } }).devido).toBe(377.3);
+    // mais de 12 meses: só o período em curso, com alerta
+    const longo = planoIndenizFerias({ ...e, dados: { ...d, inicioPeriodo: "2019-03-01" } });
+    expect(longo.meses).toBe(12);
+    expect(longo.alertas.map((a) => a.codigo)).toContain("PERIODO_INTEGRAL");
+  });
+
   it("pagamento já feito, exclusão disciplinar, prescrição e meses corrigidos", () => {
     const pago: FichaLida = { ...f2021, linhas: [...f2021.linhas, linha("AR0094", "INDENIZACAO DE FERIAS", { 3: 500 })] };
     const p = planoIndenizFerias({

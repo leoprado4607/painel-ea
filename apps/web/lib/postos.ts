@@ -6,7 +6,7 @@ export const POSTOS = ["Cel", "Ten Cel", "Maj", "Cap", "1º Ten", "2º Ten", "As
 
 /** "1º SGT", "Primeiro-Sargento" → "1 SGT", "PRIMEIRO SARGENTO": sem acento, º/ª, ponto e hífen. */
 const chave = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase()
-  .replace(/[º°ª.]/g, "").replace(/[-_/]/g, " ").replace(/\s+/g, " ").trim();
+  .replace(/[º°ª.]/g, "").replace(/[-_/()]/g, " ").replace(/\s+/g, " ").trim();
 
 /** Formas aceitas de cada posto (comparadas pela chave). */
 const SINONIMOS: Record<(typeof POSTOS)[number], string[]> = {
@@ -21,9 +21,10 @@ const SINONIMOS: Record<(typeof POSTOS)[number], string[]> = {
   "1º Sgt": ["1 SGT", "1O SGT", "PRIMEIRO SARGENTO"],
   "2º Sgt": ["2 SGT", "2O SGT", "SEGUNDO SARGENTO"],
   "3º Sgt": ["3 SGT", "3O SGT", "TERCEIRO SARGENTO"],
-  "Cb": ["CB", "CABO", "CABO ENGAJADO", "CB ENGAJADO"],
+  "Cb": ["CB", "CABO", "CABO ENGAJADO", "CB ENGAJADO", "CB NAO ENGAJADO", "CABO NAO ENGAJADO"],
   "Sd EP": ["SD EP", "SOLDADO EP", "SOLDADO EFETIVO PROFISSIONAL"],
-  "Sd EV": ["SD EV", "SOLDADO EV", "SOLDADO EFETIVO VARIAVEL"],
+  // fichas: "SD NAO ENGAJADO" (SIPPES) e "28 ( SOLDADO RECRUTA )" (SIAPPES)
+  "Sd EV": ["SD EV", "SOLDADO EV", "SOLDADO EFETIVO VARIAVEL", "SD NAO ENGAJADO", "SOLDADO NAO ENGAJADO", "SOLDADO RECRUTA", "SD RECRUTA", "28 SOLDADO RECRUTA"],
 };
 const PORCHAVE = new Map(Object.entries(SINONIMOS).flatMap(([p, ss]) => ss.map((s) => [s, p])));
 
