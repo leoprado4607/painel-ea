@@ -65,6 +65,30 @@ const marcio: FichaLida[] = [
   descontos: [L("ND0001", [305.59, 305.59, 305.59, 319.34, 319.34, 0, 0, 0, 0, 0, 0, 0]), L("ND0039", [1069.57, 1069.57, 1069.57, 1117.7, 1117.7, 0, 0, 0, 0, 0, 0, 0])] },
 ];
 
+
+// Caso B (oficial temporário dentista): aperfeiçoamento reconhecido desde 2019, recebia 12%;
+// compensação orgânica e férias raio-X (NR0091/AR0091 = 2/9); promoção a 1º Ten em 31/08/2021 (FR0001/FR0003 de 1 dia);
+// 45% implantado em NOV/2025 com o AR0003 de 28.065,51 = JAN a OUT/2025 (diferenças de 2.720,85 e, após o reajuste, 2.843,28)
+const z = (m: Record<number, number>) => Array.from({ length: 12 }, (_, i) => m[i + 1] ?? 0);
+const s21 = [7490, 7490, 7490, 7490, 7490, 7490, 7490, 7490, 8245, 8245, 8245, 8245];
+const t21 = (a: number, b: number) => s21.map((x) => (x === 7490 ? a : b));
+const dentistaRaioX: FichaLida[] = [
+  { ano: 2020, sistema: "siappes", linhas: [L("A01", doze(7490)), L("A03", doze(898.8)), L("A09", z({ 1: 749, 2: 749, 4: 749, 5: 749, 6: 749, 7: 749, 8: 749, 9: 749, 10: 749, 11: 749, 12: 749 })),
+    L("A14", doze(1423.1)), L("AL0", doze(374.5)), L("A84", z({ 6: 5467.7 })), L("A85", z({ 11: 5467.7 })), L("AD3", z({ 8: 2430.09 }))],
+  descontos: [L("Z01", doze(328.06)), L("ZKC", z({ 4: 1038.86, 5: 1038.86, 6: 1038.86, 7: 1038.86, 8: 1038.86, 9: 1038.86, 10: 1038.86, 11: 1038.86, 12: 1038.86 }))] },
+  { ano: 2021, sistema: "sippes", linhas: [L("NR0001", s21), L("NR0003", t21(898.8, 989.4)), L("NR0009", t21(749, 824.5)), L("NR0014", t21(1423.1, 1566.55)), L("NR0084", z({ 6: 5467.7 })),
+    L("NR0085", z({ 11: 6652.45 })), L("NR0091", z({ 6: 2430.09 })), L("NR0170", t21(374.5, 494.7)), L("FR0001", z({ 9: 25.17 })), L("FR0003", z({ 9: 3.02 })), L("AR0091", z({ 11: 2693.39 }))],
+  descontos: [L("ND0001", t21(328.06, 363.6)), L("ND0039", t21(1148.22, 1272.62))] },
+  ...[2022, 2023, 2024].map((ano) => ({ ano, sistema: "sippes" as const, linhas: [L("NR0001", doze(8245)), L("NR0003", doze(989.4)), L("NR0009", doze(824.5)), L("NR0014", doze(1566.55)),
+    L("NR0084", z({ 6: 6060.08 })), L("NR0085", z({ 11: 6060.07 })), L("NR0091", z(ano === 2022 ? { 5: 2693.37 } : { 6: 2693.37 })), L("NR0170", doze(494.7)), L("AR0091", z(ano === 2023 ? { 12: 2693.37 } : { 11: 2693.37 }))],
+  descontos: [L("ND0001", doze(363.6)), L("ND0039", doze(1272.62))] })),
+  { ano: 2025, sistema: "sippes", linhas: [L("NR0001", [8245, 8245, 8245, 8616, 8616, 8616, 8616, 8616, 8616, 8616, 8616, 8616]), L("NR0003", [989.4, 989.4, 989.4, 1033.92, 1033.92, 1033.92, 1033.92, 1033.92, 1033.92, 1033.92, 3877.2, 3877.2]),
+    L("NR0009", [824.5, 824.5, 824.5, 861.6, 861.6, 861.6, 861.6, 861.6, 861.6, 861.6, 861.6, 861.6]), L("NR0014", [1566.55, 1566.55, 1566.55, 1637.04, 1637.04, 1637.04, 1637.04, 1637.04, 1637.04, 1637.04, 1637.04, 1637.04]),
+    L("NR0084", z({ 6: 6332.76 })), L("NR0085", z({ 11: 9176.04 })), L("NR0091", z({ 4: 2814.56 })), L("NR0170", [494.7, 494.7, 494.7, 516.96, 516.96, 516.96, 516.96, 516.96, 516.96, 516.96, 516.96, 516.96]),
+    L("AR0003", z({ 11: 28065.51 })), L("AR0091", z({ 10: 2814.56 }))],
+  descontos: [L("ND0001", [363.6, 363.6, 363.6, 379.97, 379.97, 379.97, 379.97, 379.97, 379.97, 379.97, 465.26, 465.26]), L("ND0039", [1272.62, 1272.62, 1272.62, 1329.88, 1329.88, 1329.88, 1329.88, 1329.88, 1329.88, 1329.88, 1628.42, 1628.42])] },
+];
+
 describe("análise do Adicional de Habilitação", () => {
   it("Márcio: atrasado de vários meses, atrasado do mês do licenciamento, 13º já com o adicional e período só do mês devido", () => {
     const a = analisarAdicHab({ fichas: marcio, inicio: "2024-06-07", fim: "2024-12-31", hoje: "2026-11-29", dataRequerimento: "2025-04-16",
@@ -119,6 +143,27 @@ describe("análise do Adicional de Habilitação", () => {
     expect(a.pendencias.some((p) => /MAIO\/2022, o Fusex da ficha foi cobrado/.test(p))).toBe(true);
     expect(a.atrasados.map((x) => [x.mes, x.meses.map((m) => m.mes).join(",")])).toEqual([[9, "8"]]);
     expect(a.memoria.filter((m) => m.diferenca > 0).map((m) => m.mes)).toEqual([5]);
+  });
+
+  it("caso B: prescrição, promoção pelo acerto de 1 dia, férias raio-X (2/9), compensação orgânica na base e o retroativo do ano seguinte", () => {
+    const base = { fichas: dentistaRaioX, inicio: "2019-06-24", fim: "2024-12-31", hoje: "2026-11-29", dataRequerimento: "2025-10-22",
+      dados: { tipo: "aperfeicoamento" as const, documento: "Decisão nº 11-SAGeC/10º CGCFEx, de 15 OUT 25" } };
+    const a = analisarAdicHab({ ...base, estender: false });
+    expect([a.inicioDireito, a.inicio, a.fim]).toEqual(["2019-06-24", "2020-10-22", "2024-12-31"]);
+    expect(a.pendencias.some((p) => /Prescrição/.test(p))).toBe(true);
+    expect(a.postos.map((p) => [p.desde, p.categoria])).toEqual([["2020-10-22", "2-ten"], ["2021-08-31", "1-ten"]]);
+    expect(a.natalino.map((n) => [n.ano, n.avos])).toEqual([[2020, 12], [2021, 12], [2022, 12], [2023, 12], [2024, 12]]);
+    expect(a.ferias.map((f) => [f.mes, f.ano, f.valor])).toEqual([[6, 2021, 249.67], [11, 2021, 403.09], [5, 2022, 403.09], [11, 2022, 531.34], [6, 2023, 531.34], [12, 2023, 604.63], [6, 2024, 604.63], [11, 2024, 604.63]]);
+    expect(a.dados.pensaoPorAno).toEqual({ "2020": 9.5, "2021": 10.5, "2022": 10.5, "2023": 10.5, "2024": 10.5 });
+    expect(a.atrasados.map((x) => [x.tipo, x.ano, x.mes])).toEqual([["percentual-antigo", 2021, 9], ["fora-do-periodo", 2025, 11]]);
+    expect(a.totais.liquido).toBe(108544.84);
+    expect(valorDaAnalise(a, indices)!.corrigido).toBe(129352.37);
+    // com a extensão até OUT/2025: o retroativo de NOV/2025 zera o adicional de 2025 e sobra só o reflexo nas férias raio-X
+    const b = analisarAdicHab(base);
+    expect(b.fim).toBe("2025-10-31");
+    expect(b.atrasados.find((x) => x.ano === 2025)!.meses.length).toBe(10);
+    expect(b.memoria.filter((m) => m.ano === 2025).every((m) => m.diferenca === 0)).toBe(true);
+    expect(b.ferias.filter((f) => f.ano === 2025).map((f) => f.valor)).toEqual([631.84, 631.84]);
   });
 
   it("Mulatinho: estende o período, sugere a promoção, liga os dois atrasados e chega ao valor já conferido", () => {

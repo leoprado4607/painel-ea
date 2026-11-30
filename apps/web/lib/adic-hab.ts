@@ -35,8 +35,19 @@ export const CODIGOS_AH = new Set(["NR0003", "A03"]);
 /** Atrasados e retroativos do adicional (FR0003: retroativo em folha, visto no 2º Sgt Quinebre em 2026). */
 const CODIGOS_AH_ATRASADO = new Set(["AR0003", "ER0003", "FR0003", "A23"]);
 /** Adicional de férias pago em atraso: as férias podem ser de meses anteriores (confira). */
-const CODIGOS_FERIAS_ATRASADO = new Set(["AR0092", "ER0092", "FR0092"]);
+const CODIGOS_FERIAS_ATRASADO = new Set(["AR0092", "ER0092", "FR0092", "AD3"]);
 const CODIGOS_FERIAS = new Set(["NR0092", "AD2"]);
+/**
+ * Adicional de férias raio-X (20 dias por semestre de quem opera raio-X): 1/3 × 20/30 = 2/9 da remuneração, com o adicional
+ * de habilitação dentro (ex.: NR0091 2.430,09 = 2/9 × 10.935,40). O reflexo é 2/9 da diferença.
+ */
+const CODIGOS_FERIAS_RX = new Set(["NR0091", "AR0091"]);
+/** Fração da remuneração paga como adicional de férias no mês: 1/3 (férias), 2/9 (raio-X) ou a soma das duas. */
+export function fracaoFerias(fichas: FichaLida[], ano: number, mes: number): number {
+  const tem = (codigos: Set<string>) => fichas.some((f) => f.ano === ano && f.linhas.some((l) => codigos.has(l.codigo.trim().toUpperCase()) && (l.meses[mes - 1] ?? 0) > 0));
+  const normal = tem(CODIGOS_FERIAS), rx = tem(CODIGOS_FERIAS_RX);
+  return (normal ? 1 / 3 : 0) + (rx ? 2 / 9 : 0) || 1 / 3;
+}
 const CODIGOS_SOLDO = new Set(["NR0001", "A01"]);
 /** Todos os usados (a prévia das fichas não os lista como "não usados"). */
 export const CODIGOS_ADIC_HAB = new Set([...CODIGOS_AH, ...CODIGOS_AH_ATRASADO]);
@@ -240,7 +251,7 @@ export function planoAdicHab(entrada: {
       natalino.push({ ano, diferenca, avos, avosSugeridos, valor: centavos((diferenca * avos) / 12) });
     }
   }
-  const feriasFicha = valoresPorMes(fichas, CODIGOS_FERIAS);
+  const feriasFicha = valoresPorMes(fichas, new Set([...CODIGOS_FERIAS, ...CODIGOS_FERIAS_RX]));
   const mesesFeriasFicha = [...feriasFicha.keys()].filter((m) => m >= ini && m <= fi).sort((a, b) => a - b)
     .map((m) => `${Math.floor((m - 1) / 12)}-${((m - 1) % 12) + 1}`);
   const ferias: PlanoAdicHab["ferias"] = [];
@@ -248,7 +259,7 @@ export function planoAdicHab(entrada: {
     for (const chave of dados.mesesFerias?.length ? dados.mesesFerias : mesesFeriasFicha) {
       const [a, m] = chave.split("-").map(Number) as [number, number];
       const dif = diferencaCheia(a, m);
-      if (dif > 0) ferias.push({ ano: a, mes: m, valor: centavos(dif / 3) });
+      if (dif > 0) ferias.push({ ano: a, mes: m, valor: centavos(dif * fracaoFerias(fichas, a, m)) });
     }
   }
   if (dados.ferias !== false && !dados.mesesFerias?.length) {
@@ -300,7 +311,7 @@ export function planoAdicHab(entrada: {
   for (const m of meses.filter((x) => x.devido !== null)) {
     notas[`${m.ano}-${m.mes}`] = `Adicional de habilitação (${tipo ? TABELA_AH[tipo].nome : "?"}): ${m.percentual}% × R$ ${reais(m.soldo ?? 0)}${m.dias === m.diasMes ? " (mês cheio)" : ` (${m.dias}/${m.diasMes} dias no novo percentual)`} = R$ ${reais(m.devido!)}; pago na ficha R$ ${reais(m.recebido)}; diferença R$ ${reais(m.diferenca!)}.`
       + (natalino.find((n) => n.ano === m.ano && m.mes === 12) ? ` Natalino: R$ ${reais(natalino.find((n) => n.ano === m.ano)!.valor)}.` : "")
-      + (ferias.find((f) => f.ano === m.ano && f.mes === m.mes) ? ` Férias (1/3): R$ ${reais(ferias.find((f) => f.ano === m.ano && f.mes === m.mes)!.valor)}.` : "");
+      + (ferias.find((f) => f.ano === m.ano && f.mes === m.mes) ? ` Férias: R$ ${reais(ferias.find((f) => f.ano === m.ano && f.mes === m.mes)!.valor)}.` : "");
   }
   const totais = {
     a03: centavos(meses.reduce((s, m) => s + Math.max(0, m.diferenca ?? 0), 0)),

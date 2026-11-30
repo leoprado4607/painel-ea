@@ -157,7 +157,7 @@ export function PainelAdicHab({ processoId, dados, plano, entrada, inicio, fim, 
             <label className="flex items-center gap-2 font-semibold">
               <input type="checkbox" checked={d.ferias !== false} onChange={(e) => setD((x) => ({ ...x, ferias: e.target.checked }))} /> Adicional de Férias (AD2)
             </label>
-            <p className="ajuda mt-0">1/3 da diferença (mês cheio) nos meses em que o adicional de férias foi pago{d.mesesFerias?.length ? "" : " (sugeridos pela ficha)"}.</p>
+            <p className="ajuda mt-0">1/3 da diferença (mês cheio; 2/9 nas férias raio-X, NR0091) nos meses em que o adicional de férias foi pago{d.mesesFerias?.length ? "" : " (sugeridos pela ficha)"}.</p>
             <div className="flex flex-wrap gap-1">
               {mesesFerias.map((c) => (
                 <button key={c} type="button" className="border border-borda px-2 py-0.5" title="Remover"

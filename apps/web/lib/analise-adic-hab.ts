@@ -16,7 +16,7 @@
 import { calcular } from "@painel-ea/engine";
 import {
   CODIGOS_AH, ESPECIE_ADIC_HAB, planoAdicHab, percentualAH, RUBRICA_ADIC_HAB, RUBRICA_FERIAS, RUBRICA_FUSEX, RUBRICA_FUSEX_DEP, RUBRICA_NATAL,
-  RUBRICA_PMIL, RUBRICA_PMIL_15, TABELA_AH, dependentesNoMes, pensaoNoAno, type Alerta, type DadosAdicHab, type PlanoAdicHab,
+  RUBRICA_PMIL, RUBRICA_PMIL_15, TABELA_AH, dependentesNoMes, fracaoFerias, pensaoNoAno, type Alerta, type DadosAdicHab, type PlanoAdicHab,
 } from "./adic-hab";
 import { montarEntrada } from "./calculo";
 import type { FichaLida } from "./receitas";
@@ -26,20 +26,24 @@ const CODIGOS_SOLDO = new Set(["NR0001", "A01"]);
 const CODIGOS_ATRASADO = new Set(["AR0003", "ER0003", "FR0003", "A23"]);
 /** Soldo pago em atraso (mês de licenciamento, convocação ou afastamento pago depois). */
 const CODIGOS_SOLDO_ATRASADO = new Set(["AR0001", "ER0001", "FR0001"]);
-/** Adicional de férias pago no mês (o atrasado AR0092 fica para a pendência do plano). */
+/** Adicional de férias pago no mês (1/3) e o de férias raio-X (2/9; o atrasado AR0092 fica para a pendência do plano). */
 const CODIGOS_FERIAS_FICHA = new Set(["NR0092", "AD2"]);
+const CODIGOS_FERIAS_RX = new Set(["NR0091", "AR0091"]);
 /** Descontos guardados à parte nas fichas (lib/receitas DESCONTOS_GUARDADOS). */
 const CODIGOS_ESTORNO_AH = new Set(["G03", "DR0003"]);
 const CODIGOS_PMIL = new Set(["Z02", "ZKC", "ND0002", "ND0039"]);
 const CODIGOS_FUSEX = new Set(["Z01", "ND0001"]);
 const CODIGOS_FUSEX_DEP = new Set(["ZM5", "ZM7", "ND0011"]);
-/** Base do Fusex e da Pensão Militar: soldo, adicional de habilitação, adicional militar e adicional de compensação por disponibilidade. */
-const BASE_DESCONTOS = new Set(["NR0001", "A01", "NR0003", "A03", "NR0014", "A14", "NR0170", "AL0"]);
+/**
+ * Base do Fusex e da Pensão Militar: soldo, adicional de habilitação, adicional militar, adicional de compensação por
+ * disponibilidade e compensação orgânica (raio-X: A09/NR0009).
+ */
+const BASE_DESCONTOS = new Set(["NR0001", "A01", "NR0003", "A03", "NR0014", "A14", "NR0170", "AL0", "NR0009", "A09"]);
 /** Parcelas do 13º: a 2ª (às vezes já o 13º inteiro) e a 1ª (adiantamento). */
 const NATAL_2 = new Set(["NR0085", "A85"]);
 const NATAL_1 = new Set(["NR0084", "A84"]);
 /** Remuneração de dezembro que serve de base ao 13º: soldo, adicionais e gratificações mensais. */
-const BASE_13 = new Set(["NR0001", "A01", "NR0003", "A03", "NR0014", "A14", "NR0170", "AL0", "A07", "A08", "NR0007", "NR0008", "NR0010", "A10"]);
+const BASE_13 = new Set(["NR0001", "A01", "NR0003", "A03", "NR0014", "A14", "NR0170", "AL0", "A07", "A08", "NR0007", "NR0008", "NR0010", "A10", "NR0009", "A09"]);
 
 export type ComAnalise = { especie_divida?: string | null; complementos?: unknown };
 const marcador = (p: ComAnalise) => (p.complementos as { analiseAdicHab?: { pendente?: boolean; concluida?: string } } | null | undefined)?.analiseAdicHab;
@@ -148,14 +152,17 @@ export function avosDo13(fichas: FichaLida[], ano: number): { avos: number; pago
     .flatMap((l) => l.meses.map((v, i) => (v ? i + 1 : 0)).filter(Boolean)))].sort((a, b) => b - a);
   // SIAPPES: a A85 é o 13º inteiro (o adiantamento A84 é descontado depois); SIPPES: as duas parcelas (NR0084 + NR0085)
   const siappes = f.every((x) => x.sistema === "siappes");
+  // no SIAPPES a A85 costuma ser o 13º inteiro, mas às vezes é só a 2ª parcela (sem o desconto do adiantamento: caso de raio-X
+  // 2020, A84 + A85 = 12/12): entre as leituras que dão meses inteiros, fica a mais próxima dos meses com soldo no ano
+  const mesesComSoldo = Array.from({ length: 12 }, (_, i) => soma(CODIGOS_SOLDO, i + 1)).filter((v) => v > 0).length || 12;
   for (const mesBase of [12, ...mesesNatal2.filter((m) => m !== 12)]) {
     const base = soma(BASE_13, mesBase);
     if (base <= 0) continue;
-    for (const pago of siappes ? [soma(NATAL_2)] : [centavos(soma(NATAL_2) + soma(NATAL_1)), soma(NATAL_2)]) {
-      const r = (pago / base) * 12;
-      if (pago > 0 && Math.abs(r - Math.round(r)) <= 0.05 && Math.round(r) >= 1 && Math.round(r) <= 12)
-        return { avos: Math.round(r), pago, base, mesBase, adicional: soma(CODIGOS_AH, mesBase) };
-    }
+    const candidatos = (siappes ? [soma(NATAL_2), centavos(soma(NATAL_2) + soma(NATAL_1))] : [centavos(soma(NATAL_2) + soma(NATAL_1)), soma(NATAL_2)])
+      .map((pago) => ({ pago, r: (pago / base) * 12 }))
+      .filter(({ pago, r }) => pago > 0 && Math.abs(r - Math.round(r)) <= 0.05 && Math.round(r) >= 1 && Math.round(r) <= 12);
+    const melhor = siappes ? [...candidatos].sort((a, b) => Math.abs(Math.round(a.r) - mesesComSoldo) - Math.abs(Math.round(b.r) - mesesComSoldo))[0] : candidatos[0];
+    if (melhor) return { avos: Math.round(melhor.r), pago: melhor.pago, base, mesBase, adicional: soma(CODIGOS_AH, mesBase) };
   }
   return null;
 }
@@ -266,16 +273,43 @@ export function analisarAdicHab(e: EntradaAnaliseAdicHab): AnaliseAdicHab {
     return vazio;
   }
   const inicio = e.inicio;
+  // prescrição quinquenal: só as parcelas dos 5 anos anteriores ao requerimento (ex.: pedido desde 24/06/2019,
+  // requerimento de 22/10/2025 → a partir de 22/10/2020, como a Informação da OM)
+  const limitePrescricao = e.dataRequerimento && /^\d{4}-\d{2}-\d{2}$/.test(e.dataRequerimento) ? `${+e.dataRequerimento.slice(0, 4) - 5}${e.dataRequerimento.slice(4, 10)}` : null;
+  if (limitePrescricao && inicio < limitePrescricao && (!e.fim || e.fim >= limitePrescricao)) return analisarAdicHab({ ...e, inicio: limitePrescricao, inicioDireito: e.inicioDireito ?? inicio,
+    pendenciasAnteriores: [...(e.pendenciasAnteriores ?? []), `Prescrição: o requerimento é de ${br(e.dataRequerimento!)}, então as parcelas anteriores a ${br(limitePrescricao)} estão prescritas. O período começa nesse dia (o direito vem de ${br(inicio)}).`] });
   const anoFechado = +hoje.slice(0, 4) - 1;
   let fimPedido = e.fim && e.fim >= inicio ? e.fim : ultimoDia(+inicio.slice(0, 4), 12);
   if (+fimPedido.slice(0, 4) > anoFechado) fimPedido = ultimoDia(anoFechado, 12) < inicio ? fimPedido : ultimoDia(anoFechado, 12);
 
   // posto e promoções pelo soldo da ficha (quando o quadro não traz)
   const ahFicha = porMes(fichas, CODIGOS_AH), soldoFicha = porMes(fichas, CODIGOS_SOLDO);
+  /** Diferença do mês pela ficha e pela lei (soldo pago × percentual da lei − adicional pago). */
+  const difLei = (m: number) => { const s = soldoFicha.get(m); return s ? centavos((s * percentualAH(tipo, ultimoDia(de(m).ano, de(m).mes))) / 100 - (ahFicha.get(m) ?? 0)) : 0; };
+  /**
+   * Meses que um retroativo pago em `p` cobre: as diferenças dos meses imediatamente anteriores, somadas para trás, batem com o
+   * valor (ex.: AR0003 de 28.065,51 em NOV/2025 = 3 × 2.720,85 + 7 × 2.843,28, de JAN a OUT/2025, com o reajuste).
+   */
+  const mesesDoRetroativo = (p: number, valor: number, dif: (m: number) => number, minimo: number) => {
+    let soma = 0;
+    const meses: number[] = [];
+    for (let m = p - 1; m >= minimo; m--) {
+      const d = dif(m);
+      if (d <= 0.005) break;
+      soma = centavos(soma + d);
+      meses.push(m);
+      if (Math.abs(soma - valor) <= 0.02 + 0.005 * meses.length) return meses;
+      if (soma > valor + 1) return null;
+    }
+    return null;
+  };
+  // meses depois do fim pedido pagos por um retroativo posterior continuam na extensão (o reflexo nas férias e no 13º desses
+  // meses pode faltar, como no caso Mulatinho); o retroativo é abatido mês a mês mais abaixo
+  const fiPedido = k(+fimPedido.slice(0, 4), +fimPedido.slice(5, 7));
   // fim sugerido: meses seguidos depois do fim pedido em que a ficha ainda paga menos que a lei (até dezembro do ano anterior)
   let fimSugerido: string | null = null;
   let fimPossivel: string | null = null;
-  for (let m = k(+fimPedido.slice(0, 4), +fimPedido.slice(5, 7)) + 1; m <= k(anoFechado, 12); m++) {
+  for (let m = fiPedido + 1; m <= k(anoFechado, 12); m++) {
     const { ano, mes } = de(m), s = soldoFicha.get(m), pago = ahFicha.get(m) ?? 0;
     if (!s || !fichas.some((f) => f.ano === ano)) break;
     if (pago >= centavos((s * percentualAH(tipo, ultimoDia(ano, mes))) / 100) - 0.01) break;
@@ -306,6 +340,21 @@ export function analisarAdicHab(e: EntradaAnaliseAdicHab): AnaliseAdicHab {
   }
   const postosInformados = (e.dados.postos ?? []).filter((p) => categoriaSoldo(p.categoria) && /^\d{4}-\d{2}-\d{2}$/.test(p.desde));
   const postosFicha = postosInformados.length ? [] : postosPelaFicha(fichas, inicio, fim);
+  // o acerto da promoção (soldo e adicional atrasados na mesma fração do aumento) dá o dia exato: FR0001 de 1/30 em SET = 31/AGO
+  if (postosFicha.length > 1) {
+    const atrasadoAH = porMes(fichas, CODIGOS_ATRASADO);
+    for (const pt of postosFicha.slice(1)) {
+      const p = k(+pt.desde.slice(0, 4), +pt.desde.slice(5, 7));
+      if (pt.desde.slice(8) !== "01") continue;
+      const sAtr = soldoAtrasado.get(p), vAh = atrasadoAH.get(p), sP = soldoFicha.get(p), sM = soldoFicha.get(p - 1), aP = ahFicha.get(p), aM = ahFicha.get(p - 1);
+      if (!sAtr || !sP || !sM || sP <= sM) continue;
+      const fr = sAtr / (sP - sM);
+      if (fr <= 0 || fr >= 1) continue;
+      if (vAh && aP && aM && aP > aM && Math.abs(vAh / (aP - aM) - fr) > 0.01) continue;
+      const { ano: a1, mes: m1 } = de(p - 1), dias = Math.round(fr * 30);
+      if (dias >= 1 && dias < diasNoMes(a1, m1)) pt.desde = `${a1}-${dd(m1)}-${dd(diasNoMes(a1, m1) - dias + 1)}`;
+    }
+  }
   const postos = postosInformados.length ? postosInformados : postosFicha;
 
   // meses do 13º pelo que foi pago (quando diferem dos meses com soldo)
@@ -364,13 +413,14 @@ export function analisarAdicHab(e: EntradaAnaliseAdicHab): AnaliseAdicHab {
   // adicional de férias já pago com o adicional de habilitação devido (1/3 da remuneração com ele): sem diferença naquele mês
   let mesesFerias = e.dados.mesesFerias, feriasSemReflexo: number[] = [];
   if (!mesesFerias?.length && e.dados.ferias !== false) {
-    const feriasFicha = porMes(fichas, CODIGOS_FERIAS_FICHA), remun = porMes(fichas, BASE_13);
+    const feriasFicha = porMes(fichas, new Set([...CODIGOS_FERIAS_FICHA, ...CODIGOS_FERIAS_RX])), remun = porMes(fichas, BASE_13);
     const naFicha = [...feriasFicha.keys()].filter((m) => m >= ini0 && m <= fi0).sort((a, b) => a - b);
     feriasSemReflexo = naFicha.filter((m) => {
       const s = soldoFicha.get(m), pago = ahFicha.get(m) ?? 0, r = remun.get(m);
       if (!s || !r) return false;
       const devidoCheio = centavos((s * percentualAH(tipo, ultimoDia(de(m).ano, de(m).mes))) / 100);
-      return pago < devidoCheio - 0.01 && Math.abs(feriasFicha.get(m)! * 3 - (r - pago + devidoCheio)) <= 1.5;
+      const frac = fracaoFerias(fichas, de(m).ano, de(m).mes);
+      return pago < devidoCheio - 0.01 && Math.abs(feriasFicha.get(m)! / frac - (r - pago + devidoCheio)) <= 1.5;
     });
     if (feriasSemReflexo.length) mesesFerias = naFicha.filter((m) => !feriasSemReflexo.includes(m)).map((m) => `${de(m).ano}-${de(m).mes}`);
   }
@@ -402,6 +452,16 @@ export function analisarAdicHab(e: EntradaAnaliseAdicHab): AnaliseAdicHab {
       if (noPeriodo) alocado.set(p, centavos((alocado.get(p) ?? 0) + valor));
       atrasados.push({ ano, mes, valor, tipo: noPeriodo ? "percentual-antigo" : "fora-do-periodo", meses: noPeriodo ? [{ ano, mes, valor }] : [],
         explicacao: `R$ ${reais(valor)} ≈ ${dias}/30 do adicional (R$ ${reais(ahAnt.v)}), pago junto com o soldo atrasado dos mesmos dias (R$ ${reais(sAtr)}): são dias do próprio mês de ${mmm(ano, mes)}${noPeriodo ? "" : ", fora do período"}, não de um mês anterior.` });
+      continue;
+    }
+    // acerto da promoção: o soldo sobe no mês e o atrasado do adicional tem a mesma fração do aumento que o soldo atrasado
+    // (ex.: FR0001 25,17 = 1/30 de 755,00 e FR0003 3,02 = 1/30 de 90,60, promoção a 1º Ten em 31/08/2021)
+    const sP = soldoFicha.get(p), sM = soldoFicha.get(p - 1), aP = ahFicha.get(p), aM = ahFicha.get(p - 1);
+    if (sAtr && sP && sM && aP && aM && sP > sM && aP > aM && Math.abs(valor / (aP - aM) - sAtr / (sP - sM)) <= 0.01) {
+      const dias = Math.round((valor / (aP - aM)) * 30), alvoMes = porChave.get(p - 1);
+      if (alvoMes) alocado.set(p - 1, centavos((alocado.get(p - 1) ?? 0) + valor));
+      atrasados.push({ ano, mes, valor, tipo: alvoMes ? "percentual-antigo" : "fora-do-periodo", meses: alvoMes ? [{ ano: alvoMes.ano, mes: alvoMes.mes, valor }] : [],
+        explicacao: `R$ ${reais(valor)} = ${dias}/30 do aumento do adicional na promoção (R$ ${reais(aM)} → R$ ${reais(aP)}), pago junto com o acerto do soldo (R$ ${reais(sAtr)}): ${dias} ${dias > 1 ? "dias" : "dia"} de ${mmm(de(p - 1).ano, de(p - 1).mes)} no novo posto.` });
       continue;
     }
     // diferença mensal de referência: a do mês anterior ao pagamento (no período, a do cálculo; fora dele, pela ficha e pela lei)
@@ -469,6 +529,16 @@ export function analisarAdicHab(e: EntradaAnaliseAdicHab): AnaliseAdicHab {
           explicacao: `R$ ${reais(valor)} = adicional de ${String(Math.round(pctAntigo * 1000) / 10).replace(".", ",")}% de ${alvo.map((a) => mmm(a.ano, a.mes)).join(", ")} (${diasPagos} dias de ${MESES[primeiro.mes - 1]}): pagamento atrasado desses meses, que na ficha estão zerados.` });
         continue;
       }
+    }
+    // retroativo da majoração com diferenças mensais diferentes (reajuste ou promoção no meio): a soma para trás bate com o valor
+    const cobre = mesesDoRetroativo(p, valor, (m) => porChave.has(m) ? centavos((porChave.get(m)!.diferenca ?? 0) - (alocado.get(m) ?? 0)) : difLei(m), Math.min(ini, p - 1) - 24);
+    if (cobre && cobre.length > 1) {
+      const alvo = cobre.filter((m) => porChave.has(m)).map((m) => ({ ...de(m), valor: centavos((porChave.get(m)!.diferenca ?? 0) - (alocado.get(m) ?? 0)) }));
+      for (const a of alvo) alocado.set(k(a.ano, a.mes), centavos((alocado.get(k(a.ano, a.mes)) ?? 0) + a.valor));
+      const ultimo = de(cobre[0]!), primeiro = de(cobre.at(-1)!);
+      atrasados.push({ ano, mes, valor, tipo: alvo.length ? "majoracao" : "fora-do-periodo", meses: alvo.reverse(),
+        explicacao: `R$ ${reais(valor)} = a soma das diferenças de ${mmm(primeiro.ano, primeiro.mes)} a ${mmm(ultimo.ano, ultimo.mes)} (${cobre.length} meses, com valores diferentes): retroativo da majoração desses meses${alvo.length ? "" : ", fora do período"}. Confira no demonstrativo do pagamento.` });
+      continue;
     }
     if (p > fi && !antes.length) continue;
     atrasados.push({ ano, mes, valor, tipo: "indefinido", meses: [],
