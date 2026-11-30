@@ -122,8 +122,11 @@ export function criarLeitorNavegador(aviso: (texto: string) => void) {
     return { valor, perfeita: fichas.every((f) => f.conferencias.ok && !f.avisos.some((a) => /esperava/.test(a))) };
   }
 
-  /** forcarOcr: lê por OCR mesmo um PDF com texto (só para teste). */
-  async function ler(nome: string, dados: Uint8Array, forcarOcr = false): Promise<LidaNoNavegador> {
+  /**
+   * forcarOcr: lê por OCR mesmo um PDF com texto (só para teste). semOcr: só o texto do próprio PDF (peça grande do
+   * processo completo, como o BI de averbação pesquisável); sem texto, devolve nenhuma palavra.
+   */
+  async function ler(nome: string, dados: Uint8Array, forcarOcr = false, semOcr = false): Promise<LidaNoNavegador> {
     const { getDocument, Util } = await carregarPdfjs();
     const doc = await getDocument({ data: dados.slice(), isEvalSupported: false }).promise;
     try {
@@ -145,7 +148,7 @@ export function criarLeitorNavegador(aviso: (texto: string) => void) {
           }
         }
       }
-      if (palavras.length && !forcarOcr) return { palavras, ocr: false, paginas: doc.numPages, paginasLidas: doc.numPages };
+      if ((palavras.length && !forcarOcr) || semOcr) return { palavras, ocr: false, paginas: doc.numPages, paginasLidas: doc.numPages };
 
       // 2º: só imagem → OCR (a 2ª leitura só para ficha cujos totais não fecharam na 1ª)
       rotulo = nome;

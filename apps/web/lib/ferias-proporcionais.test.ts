@@ -110,6 +110,24 @@ describe("Férias proporcionais", () => {
     expect(p.recebido).toBe(500);
     expect(p.devido).toBe(1037.58);
     expect(p.diferenca).toBe(537.58);
-    expect(p.alertas.map((a) => a.codigo)).toEqual(["MESES_CORRIGIDOS", "SEM_DIREITO", "PRESCRITO"]);
+    expect(p.alertas.map((a) => a.codigo)).toEqual(["MESES_CORRIGIDOS", "SEM_DIREITO", "JA_PAGO", "PRESCRITO"]);
+  });
+
+  it("forma de desligamento: desincorporação (só indenização), anulação (nada), falecimento (sucessores)", () => {
+    const codigos = (verba: "adicional" | "indenizacao", motivo: "desincorporacao" | "anulacao" | "falecimento") => (verba === "adicional"
+      ? planoAdicFerias({ ...entrada, dados: { ...dados, motivo, modo: "proporcional" } })
+      : planoIndenizFerias({ ...entrada, dados: { ...dados, motivo } })).alertas.map((a) => a.codigo);
+    expect(codigos("indenizacao", "desincorporacao")).toEqual([]);
+    expect(codigos("adicional", "desincorporacao")).toEqual(["SEM_DIREITO"]);
+    expect(codigos("indenizacao", "anulacao")).toEqual(["SEM_DIREITO"]);
+    expect(codigos("adicional", "falecimento")).toEqual([]);
+    expect(planoIndenizFerias({ ...entrada, dados: { ...dados, motivo: "falecimento" } }).textos.explicacao).toContain("Seus sucessores fazem jus à indenização");
+  });
+
+  it("soldo regular depois da exclusão e a outra verba paga", () => {
+    const seguiu: FichaLida = { ...f2021, linhas: [...f2021.linhas, linha("NR0001", "SOLDO", { 2: 1078, 3: 1078 }), linha("AR0096", "INDNZ AD FERIAS", { 2: 300 })] };
+    const p = planoIndenizFerias({ ...entrada, fichas: [f2020, seguiu], dados });
+    expect(p.alertas.map((a) => a.codigo)).toEqual(["SERVICO_APOS_EXCLUSAO", "OUTRA_VERBA_PAGA"]);
+    expect(p.alertas[0]!.descricao).toContain("a partir de 02/2021");
   });
 });

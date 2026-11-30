@@ -14,7 +14,11 @@
  *   373-APG 8/APG Sub Ch/APG Ch, de 22 DEZ 24): o mês anterior ao da exclusão (ou o próprio, se ela é no último dia). As
  *   parcelas são as mesmas do adicional de férias (soldo e adicionais/gratificações mensais), sem salário-família,
  *   auxílios nem a Grat Rep eventual.
- * - Excluído a bem da disciplina ou por deserção: sem direito (Parecer 00475/2022/CONJUR-MD).
+ * - Direito por forma de desligamento (quadro "Formas de licenciamento e seus efeitos pecuniários", 08/04/2025):
+ *   licenciamento (término, a pedido, conveniência, revogação, concurso), inatividade e falecimento (pago aos sucessores):
+ *   adicional e indenização; desincorporação: só a indenização; anulação de incorporação, a bem da disciplina e deserção:
+ *   nenhum (Parecer 00475/2022/CONJUR-MD; DIEx 1479-APG 8; DIEx 597-ASSE1/SSEF/SEF).
+ * - Alertas pela ficha: soldo regular depois do mês da exclusão (o militar seguiu no serviço) e verba já paga.
  * - Prescrição: 5 anos da exclusão (DIEx 299, item 7).
  * - Competência: o mês da exclusão; período da dívida: do início do período aquisitivo à data da exclusão.
  * Conferido com o caso de um Sd EV (1º MAR 20 a 13 JAN 21): 10/12 de R$ 1.131,90 = R$ 943,25 e 1/3 = R$ 314,42.
@@ -40,7 +44,22 @@ export const PARCELAS: { id: string; nome: string; codigos: string[] }[] = [
 ];
 
 export type Verba = "adicional" | "indenizacao";
-export type MotivoExclusao = "licenciamento" | "inatividade" | "outro";
+export type MotivoExclusao = "licenciamento" | "inatividade" | "falecimento" | "desincorporacao" | "anulacao" | "outro";
+export const MOTIVOS: { id: MotivoExclusao; nome: string }[] = [
+  { id: "licenciamento", nome: "Licenciamento" },
+  { id: "inatividade", nome: "Inatividade (reserva/reforma)" },
+  { id: "falecimento", nome: "Falecimento (sucessores)" },
+  { id: "desincorporacao", nome: "Desincorporação" },
+  { id: "anulacao", nome: "Anulação de incorporação" },
+  { id: "outro", nome: "Outra exclusão" },
+];
+const motivoValido = (m: unknown): MotivoExclusao => (MOTIVOS.some((x) => x.id === m) ? (m as MotivoExclusao) : "licenciamento");
+/** Verbas devidas em cada forma de desligamento. */
+const DIREITO: Record<MotivoExclusao, Record<Verba, boolean>> = {
+  licenciamento: { adicional: true, indenizacao: true }, inatividade: { adicional: true, indenizacao: true },
+  falecimento: { adicional: true, indenizacao: true }, outro: { adicional: true, indenizacao: true },
+  desincorporacao: { adicional: false, indenizacao: true }, anulacao: { adicional: false, indenizacao: false },
+};
 
 /** Pagamentos que podem ser estas férias (proporcionais, não gozadas ou complementos). */
 export const CODIGOS_VERBA: Record<Verba, Set<string>> = {
@@ -166,7 +185,7 @@ export function planoFeriasProporcionais(entrada: {
   const fracao = verba === "adicional" ? 1 / 3 : 1;
   const alertas: Alerta[] = [];
   const pendencias: string[] = [];
-  const motivo: MotivoExclusao = dados.motivo === "inatividade" || dados.motivo === "outro" ? dados.motivo : "licenciamento";
+  const motivo = motivoValido(dados.motivo);
   const inicio = dataValida(dados.inicioPeriodo) ? dados.inicioPeriodo : null;
   const fim = dataValida(dados.dataExclusao) ? dados.dataExclusao : null;
   if (!inicio) pendencias.push(motivo === "licenciamento" ? "Informe a data de incorporação (início do período aquisitivo)." : "Informe o início do período aquisitivo das férias não gozadas.");
@@ -260,6 +279,32 @@ export function planoFeriasProporcionais(entrada: {
   if (diferenca !== null && diferenca <= 0) alertas.push({ codigo: "SEM_DIFERENCA", descricao: `O recebido (R$ ${reais(recebido)}) cobre o devido (R$ ${reais(devido!)}): não há diferença.` });
 
   if (dados.exclusaoDisciplinar) alertas.push({ codigo: "SEM_DIREITO", descricao: "Excluído a bem da disciplina ou por deserção: sem direito às férias proporcionais (Parecer nº 00475/2022/CONJUR-MD/CGU/AGU). Sugere-se indeferir." });
+  else if (!DIREITO[motivo][verba]) {
+    alertas.push({ codigo: "SEM_DIREITO", descricao: motivo === "anulacao"
+      ? "Anulação de incorporação: sem direito ao adicional nem à indenização de férias (sem amparo no § 1º do art. 80 do Decreto nº 4.307/2002). Sugere-se indeferir."
+      : "Desincorporação: há direito só à indenização de férias, não ao adicional (sem amparo no § 1º do art. 80 do Decreto nº 4.307/2002). Sugere-se indeferir este processo." });
+  }
+
+  // a ficha mostra o militar no serviço depois da exclusão (soldo regular nos meses seguintes): engajou, foi reincluído
+  // ou a data está errada
+  if (mFim !== null) {
+    const regular = porMes(fichas, new Set(["NR0001", "A01"]));
+    const depois = [...regular.keys()].filter((m) => m > mFim).sort((a, b) => a - b);
+    if (depois.length) {
+      const x = deK(depois[0]!);
+      alertas.push({ codigo: "SERVICO_APOS_EXCLUSAO", descricao: `A ficha traz soldo regular depois da exclusão (a partir de ${mm(x.ano, x.mes)}): confira se o militar engajou ou foi reincluído (sem exclusão, não há férias proporcionais a indenizar) ou se a data da exclusão está certa.` });
+    }
+  }
+  // verba já paga nas fichas (a de outro processo também aparece, para conferir duplicidade)
+  const outra: Verba = verba === "adicional" ? "indenizacao" : "adicional";
+  if (pagamentos.length) {
+    alertas.push({ codigo: "JA_PAGO", descricao: `Há ${verba === "adicional" ? "adicional de férias" : "indenização de férias"} nas fichas (${pagamentos.map((p) => `${p.codigo} ${mm(p.ano, p.mes)} R$ ${reais(p.valor)}`).join("; ")}): confira se é destas férias (duplicidade) antes de pedir a DEA.` });
+  }
+  const daOutra = porMes(fichas, CODIGOS_VERBA[outra]);
+  if (daOutra.size) {
+    const lista = [...daOutra.entries()].sort((a, b) => a[0] - b[0]).map(([m, v]) => `${mm(deK(m).ano, deK(m).mes)} R$ ${reais(v)}`).join("; ");
+    alertas.push({ codigo: "OUTRA_VERBA_PAGA", descricao: `As fichas trazem ${outra === "adicional" ? "adicional de férias" : "indenização de férias"} paga (${lista}): confira se o processo da outra verba ainda é devido.` });
+  }
   if (competencia && competencia.ano >= +hoje.slice(0, 4)) alertas.push({ codigo: "NAO_E_DEA", descricao: `A exclusão (${mm(competencia.ano, competencia.mes)}) é do exercício corrente: o pagamento é em folha, não por DEA.` });
   if (inicio && fim && ((entrada.periodoInicio && entrada.periodoInicio !== inicio) || (entrada.periodoFim && entrada.periodoFim !== fim))) {
     alertas.push({ codigo: "DIVERGENCIA_PERIODO", descricao: `O período da dívida (Informações) não é ${br(inicio)} a ${br(fim)} (início do período aquisitivo à exclusão): salve o quadro para ajustar.` });
@@ -291,13 +336,15 @@ export function planoFeriasProporcionais(entrada: {
     const nMeses = avos ?? meses;
     const qtd = `${nMeses <= 12 ? EXTENSO[nMeses] : nMeses} ${nMeses === 1 ? "mês" : "meses"}`;
     const entrada_ = motivo === "licenciamento" ? `foi incorporado em ${dataCurta(inicio)}` : `iniciou o período aquisitivo em ${dataCurta(inicio)}`;
-    const saida = motivo === "licenciamento" ? "licenciado" : motivo === "inatividade" ? "transferido para a inatividade" : "excluído do serviço ativo";
+    const saida = motivo === "licenciamento" ? "licenciado" : motivo === "inatividade" ? "transferido para a inatividade"
+      : motivo === "falecimento" ? "excluído do serviço ativo por falecimento" : motivo === "desincorporacao" ? "desincorporado" : "excluído do serviço ativo";
     const naoRecebeu = verba === "adicional" ? "sem receber o adicional de férias" : "sem gozar as férias";
+    const quem = motivo === "falecimento" ? "Seus sucessores fazem jus" : "Faz jus";
     const direito = verba === "adicional"
       ? `Faz jus ao adicional de férias proporcional, de um terço da remuneração na proporção de ${proporcao}`
       : `Faz jus à indenização das férias não gozadas, na proporção de ${proporcao} da remuneração`;
     const amparo = motivo === "licenciamento" ? "art. 63-A da Lei nº 4.375/1964 e § 1º do art. 80 do Decreto nº 4.307/2002" : "§ 1º do art. 80 do Decreto nº 4.307/2002 e inciso II do art. 9º da MP nº 2.215-10/2001";
-    explicacao = `O militar ${entrada_} e foi ${saida} em ${dataCurta(fim)}, com ${qtd} de efetivo serviço (fração igual ou superior a quinze dias contada como mês), ${naoRecebeu}. ${direito} (${amparo}), com base na remuneração de ${MESES_CURTOS[ref.mes - 1]}/${ref.ano}, último mês de efetivo serviço (DIEx nº 373-APG 8/APG Sub Ch/APG Ch, de 22 DEZ 24).`;
+    explicacao = `O militar ${entrada_} e foi ${saida} em ${dataCurta(fim)}, com ${qtd} de efetivo serviço (fração igual ou superior a quinze dias contada como mês), ${naoRecebeu}. ${direito.replace(/^Faz jus/, quem)} (${amparo}), com base na remuneração de ${MESES_CURTOS[ref.mes - 1]}/${ref.ano}, último mês de efetivo serviço (DIEx nº 373-APG 8/APG Sub Ch/APG Ch, de 22 DEZ 24).`;
   }
   const direitoDoc = dados.atoDireito?.trim() || (motivo === "licenciamento" ? "DIEx nº 131-ASSE1/SSEF/SEF, de 13 ABR 21" : "");
   const averbacao = entrada.averbacao?.trim().slice(0, 100);
@@ -325,7 +372,7 @@ export function limparDadosProporcionais(d: DadosFeriasProporcionais): DadosFeri
   const integrais = typeof d.periodosIntegrais === "number" && Number.isFinite(d.periodosIntegrais) && d.periodosIntegrais > 0 ? Math.min(10, Math.floor(d.periodosIntegrais)) : undefined;
   return {
     inicioPeriodo: data(d.inicioPeriodo), dataExclusao: data(d.dataExclusao),
-    motivo: d.motivo === "inatividade" || d.motivo === "outro" ? d.motivo : "licenciamento",
+    motivo: motivoValido(d.motivo),
     exclusaoDisciplinar: d.exclusaoDisciplinar === true,
     categoria: categoriaSoldo(d.categoria)?.id ?? "",
     ...(meses !== undefined ? { meses } : {}),

@@ -13,6 +13,21 @@ export const IGNORAR = /TERMO DE (DES)?ARQUIVAMENTO/i;
 const ordem = (nome: string) => Number(/^(\d+)\./.exec(nome)?.[1] ?? 9999);
 const nomeBase = (caminho: string) => caminho.split("/").pop() ?? caminho;
 
+/**
+ * Peça grande demais para enviar ao servidor: o texto do próprio PDF é extraído no navegador (sem OCR) e vai como texto;
+ * sem texto (só imagem) ou se a leitura falhar, fica como "grande", conferida só pelo nome.
+ */
+async function lerPecaGrande(nome: string, dados: Uint8Array): Promise<Peca> {
+  try {
+    const [{ criarLeitorNavegador }, { textoDasPalavras }] = await Promise.all([import("@/lib/ocr-navegador"), import("@/lib/texto-palavras")]);
+    const { palavras } = await criarLeitorNavegador(() => undefined).ler(nome, dados, false, true);
+    if (palavras.length) return { nome, tipo: "texto", texto: textoDasPalavras(palavras) };
+  } catch {
+    // sem leitura: segue pelo nome
+  }
+  return { nome, tipo: "grande" };
+}
+
 /** Peças do ZIP do SPED (ou os PDFs soltos), na ordem do processo. */
 export async function pecasDosArquivos(arquivos: File[]) {
   const pecas: { nome: string; dados: Uint8Array }[] = [];
@@ -55,7 +70,11 @@ export function NovoPorProcesso({ oms = [], especie }: { oms?: { id: string; nom
       for (const [i, p] of pecas.entries()) {
         setProgresso(`Lendo a peça ${i + 1} de ${pecas.length}: ${p.nome}`);
         if (IGNORAR.test(p.nome)) { lidas.push({ nome: p.nome, tipo: "ignorada" }); continue; }
-        if (p.dados.length > LIMITE_ENVIO) { lidas.push({ nome: p.nome, tipo: "grande" }); continue; }
+        if (p.dados.length > LIMITE_ENVIO) {
+          // grande demais para enviar (ex.: BI de averbação pesquisável de ~8 MB): o texto do próprio PDF é lido aqui
+          lidas.push(await lerPecaGrande(p.nome, p.dados));
+          continue;
+        }
         const nomePdf = /\.pdf$/i.test(p.nome) ? p.nome : `${p.nome}.pdf`;
         const arquivo = new File([new Uint8Array(p.dados)], nomePdf, { type: "application/pdf" });
         const fd = new FormData();

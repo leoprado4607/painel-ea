@@ -1,5 +1,5 @@
 "use client";
-import type { DadosFeriasProporcionais, PlanoFeriasProporcionais } from "@/lib/ferias-proporcionais";
+import { MOTIVOS, type DadosFeriasProporcionais, type PlanoFeriasProporcionais } from "@/lib/ferias-proporcionais";
 import { formatarReais } from "@/lib/dinheiro";
 import { categoriaSoldo, SOLDOS } from "@/lib/soldos";
 import { MESES_CURTOS } from "@/lib/tipos";
@@ -84,9 +84,11 @@ export function QuadroFeriasProporcionais({ id, d, mudar, plano, pagamentos, vin
 
       <fieldset disabled={bloqueado} className="space-y-5">
         <div className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-3" role="radiogroup" aria-label="Motivo da exclusão">
-          <label className="flex items-center gap-2"><input type="radio" name={`${id}-motivo`} checked={(d.motivo ?? "licenciamento") === "licenciamento"} onChange={() => mudar({ motivo: "licenciamento" })} />Licenciamento</label>
-          <label className="flex items-center gap-2"><input type="radio" name={`${id}-motivo`} checked={d.motivo === "inatividade"} onChange={() => mudar({ motivo: "inatividade" })} />Inatividade (reserva/reforma)</label>
-          <label className="flex items-center gap-2"><input type="radio" name={`${id}-motivo`} checked={d.motivo === "outro"} onChange={() => mudar({ motivo: "outro" })} />Outra exclusão</label>
+          {MOTIVOS.map((m) => (
+            <label key={m.id} className="flex items-center gap-2">
+              <input type="radio" name={`${id}-motivo`} checked={(d.motivo ?? "licenciamento") === m.id} onChange={() => mudar({ motivo: m.id })} />{m.nome}
+            </label>
+          ))}
         </div>
         <div className="grid gap-3 sm:grid-cols-3">
           <div>
@@ -137,7 +139,8 @@ export function QuadroFeriasProporcionais({ id, d, mudar, plano, pagamentos, vin
           </div>
         </div>
         <p className="ajuda">
-          1/12 por mês de efetivo serviço; a fração igual ou superior a 15 dias conta como mês (MP 2.215-10, art. 9º, § 1º). Períodos integrais: só os
+          Desincorporação: só a indenização (sem adicional). Anulação de incorporação, a bem da disciplina ou deserção: sem direito. Falecimento: pago aos
+          sucessores. 1/12 por mês de efetivo serviço; a fração igual ou superior a 15 dias conta como mês (MP 2.215-10, art. 9º, § 1º). Períodos integrais: só os
           anos completos cujas férias não foram gozadas nem indenizadas. Ao salvar, o período da dívida (Informações) vai da incorporação à exclusão,
           como pede o CPEx; o adicional (AD2, saque AEL) e a indenização (A94, saque A98) seguem em processos separados.
         </p>
