@@ -89,6 +89,8 @@ export function NovoPorProcesso({ oms = [], especie }: { oms?: { id: string; nom
           ? "a autorização de pagamento (o item do militar: atividade, local, amparo e período), a transcrição no BI e as datas de ida e de retorno"
           : especie === "adic-hab"
             ? "a data de conclusão do curso, o período, os percentuais pedidos, o curso, o ato que materializa o direito e as promoções"
+            : especie === "adic-ferias"
+              ? "o início das férias e a data, o posto e o BI da promoção"
             : "a data e o posto da promoção"}. Peças digitalizadas (só imagem) não são lidas. O contracheque não é obrigatório neste envio: se tiver, selecione-o no campo “Contracheque” (dá os dados
         bancários); sem ele, preencha banco, agência e conta em Informações. Se as fichas do processo forem digitalizadas, acrescente no mesmo campo as fichas baixadas do SIPPES ou do SIAPPES.
         Os arquivos são lidos e descartados.

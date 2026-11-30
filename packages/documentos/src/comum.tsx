@@ -57,6 +57,13 @@ export interface Complementos {
   calculoAutomaticoAdicHab?: boolean;
   /** Dados do quadro do Adicional de Habilitação (apps/web/lib/adic-hab, DadosAdicHab). */
   adicHab?: Record<string, unknown>;
+  /**
+   * Processo criado a partir de 30/11/2026: segue o cálculo automático do Adicional de Férias (apps/web/lib/adic-ferias).
+   * Os anteriores não têm a marca e não mudam.
+   */
+  calculoAutomaticoAdicFerias?: boolean;
+  /** Dados do quadro do Adicional de Férias (apps/web/lib/adic-ferias, DadosAdicFerias). */
+  adicFerias?: Record<string, unknown>;
 }
 
 export interface RecebidoPosPeriodo { ano: number; mes: number; posicao: number; valor: number }

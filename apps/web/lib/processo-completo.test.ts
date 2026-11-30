@@ -94,3 +94,17 @@ Grande-PB; MONTANTE A SER PAGO: R$ 1.416,94; EFETIVO TOTAL: 5 e PERIODO TOTAL:
     expect(l.avisos.join(" ")).toMatch(/diferem do período total da autorização/);
   });
 });
+
+describe("processo completo do Adicional de Férias", () => {
+  it("lê a promoção, o BI e o início das férias", () => {
+    const l = lerProcesso([
+      { nome: "0. Capa do Processo.pdf", tipo: "texto", texto: "PROCESSO NUP 64093.000111/2026-00 ASSUNTO: DEA - Adicional de Férias" },
+      { nome: "1. Requerimento.pdf", tipo: "texto", texto: "Requerimento nº 196\nNatal, RN, 11 de junho de 2026.\n2. Informo que fui promovido à graduação de Subtenente em 1º de dezembro de 2025, conforme BI nº 221, de 28/11/2025, do 16º BI Mtz. Férias regulamentares - Parcela Única - 30 (trinta) dias: 08 DEZ 25 a 06 JAN 2026." },
+    ], "adic-ferias");
+    expect(l.nup).toBe("64093.000111/2026-00");
+    expect(l.dataRequerimento).toBe("2026-06-11");
+    expect(l.adicFerias).toMatchObject({ tipo: "normal", dataPromocao: "2025-12-01", categoria: "s-ten", inicioFerias: "2025-12-08" });
+    expect(l.adicFerias?.atoPromocao).toContain("BI nº 221");
+    expect(l.periodo).toEqual({ inicio: "2025-12-01", fim: "2025-12-31" });
+  });
+});

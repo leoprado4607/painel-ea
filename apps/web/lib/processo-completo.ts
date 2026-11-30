@@ -7,6 +7,7 @@
 import type { DadosAuxFard } from "./aux-fard";
 import type { DadosGratRep } from "./grat-rep";
 import { tipoPeloPercentual, type DadosAdicHab } from "./adic-hab";
+import type { DadosAdicFerias } from "./adic-ferias";
 import { mascaraNumeroProcesso } from "./numero-processo";
 
 export type TipoPeca = "ficha" | "contracheque" | "texto" | "imagem" | "grande" | "ignorada";
@@ -26,6 +27,7 @@ export interface LeituraProcesso {
   auxFard: DadosAuxFard;
   gratRep?: DadosGratRep;
   adicHab?: DadosAdicHab;
+  adicFerias?: DadosAdicFerias;
   /** O que foi lido de cada peça (para a tela). */
   pecas: { nome: string; tipo: TipoPeca; uso: string }[];
   avisos: string[];
@@ -91,7 +93,7 @@ const ehRequerimento = (p: Peca) => !ehInformacao(p) && (/^\d+\. ?REQUERIMENTO/.
  * Lê as peças de texto do processo. A Informação de Requerimento (analisada pela OM) vem antes do requerimento e do
  * DIEx de encaminhamento para a data e o posto da promoção.
  */
-export function lerProcesso(pecas: Peca[], especie: "aux-fard" | "grat-rep" | "adic-hab" = "aux-fard"): LeituraProcesso {
+export function lerProcesso(pecas: Peca[], especie: "aux-fard" | "grat-rep" | "adic-hab" | "adic-ferias" = "aux-fard"): LeituraProcesso {
   const avisos: string[] = [];
   const usos = new Map<Peca, string[]>();
   const usar = (p: Peca, u: string) => usos.set(p, [...(usos.get(p) ?? []), u]);
@@ -143,7 +145,8 @@ export function lerProcesso(pecas: Peca[], especie: "aux-fard" | "grat-rep" | "a
   // 2º fato (promoção): data e posto, perto da palavra "promoção"
   const auxFard: DadosAuxFard = { caso: "art61", fato1: {}, fato2: {} };
   const fontes = [...infos, ...comTexto.filter((p) => p === req), ...comTexto.filter((p) => !infos.includes(p) && p !== req && !/CAPA/.test(nomeNormal(p)))];
-  if (especie === "aux-fard") for (const p of fontes) {
+  const comPromocao = especie === "aux-fard" || especie === "adic-ferias";
+  if (comPromocao) for (const p of fontes) {
     const t = T(p);
     for (const m of t.matchAll(/PROMO(?:CAO|VID[AO])/g)) {
       const depois = t.slice(m.index!, m.index! + 220), antes = t.slice(Math.max(0, m.index! - 120), m.index!);
@@ -171,7 +174,7 @@ export function lerProcesso(pecas: Peca[], especie: "aux-fard" | "grat-rep" | "a
     }
   }
   // ato do 2º fato: "conforme BI Nr 239, de 24 DEZ 21, do HGuJP"
-  if (especie === "aux-fard") for (const p of fontes) {
+  if (comPromocao) for (const p of fontes) {
     const original = (p.texto ?? "").replace(/\s+/g, " ");
     const m = /conforme (BI|Adt|Aditamento|Boletim)\b[^.;]{3,80}/i.exec(original);
     if (m) { auxFard.ato2 = m[0].replace(/^conforme /i, "").trim().slice(0, 100); usar(p, "BI do ato da promoção"); break; }
@@ -187,6 +190,26 @@ export function lerProcesso(pecas: Peca[], especie: "aux-fard" | "grat-rep" | "a
   const gr = especie === "grat-rep" ? lerGratRep(comTexto, pecas, infos, req, usar) : null;
   // Adicional de Habilitação: conclusão do curso, período, percentuais, curso, ato e promoções
   const ah = especie === "adic-hab" ? lerAdicHab([...infos, ...(req ? [req] : []), ...comTexto.filter((p) => !infos.includes(p) && p !== req)], usar) : null;
+
+  // Adicional de Férias: início das férias ("férias ... 08 DEZ 25 a 06 JAN 2026") e a promoção lida acima
+  let adicFerias: DadosAdicFerias | undefined;
+  if (especie === "adic-ferias") {
+    adicFerias = { tipo: "normal" };
+    if (auxFard.fato2?.data) { adicFerias.dataPromocao = auxFard.fato2.data; adicFerias.categoria = auxFard.fato2.categoria; }
+    if (auxFard.ato2) adicFerias.atoPromocao = auxFard.ato2;
+    for (const p of fontes) {
+      const t = T(p);
+      for (const m of t.matchAll(/FERIAS/g)) {
+        const trecho = t.slice(m.index!, m.index! + 400);
+        const per = new RegExp(String.raw`(?:${DATA}) A (?:${DATA})`).exec(trecho);
+        const d = per ? primeiraData(per[0]) : null;
+        if (d) { adicFerias.inicioFerias = d; usar(p, "início das férias"); break; }
+      }
+      if (adicFerias.inicioFerias) break;
+    }
+    if (/FERIAS[^.]{0,40}RAIO[ -]?X|RAIO[ -]?X[^.]{0,40}FERIAS|FERIAS RADIOLOGICAS/.test(fontes.map(T).join(" "))) adicFerias.tipo = "rx";
+    if (!adicFerias.inicioFerias) avisos.push("Não encontrei o início das férias: preencha no quadro do Adicional de Férias (Lançar valor devido).");
+  }
 
   // avisos
   const pagos = pecas.filter((p) => /PROTOCOLO CPEX|FOLHA CPEX|SOLICITACAO|VALORES DEVIDOS|VALORES RECEBIDOS/.test(nomeNormal(p)));
@@ -210,10 +233,12 @@ export function lerProcesso(pecas: Peca[], especie: "aux-fard" | "grat-rep" | "a
     periodo = { inicio: `${auxFard.fato2.data.slice(0, 7)}-01`, fim: `${auxFard.fato2.data.slice(0, 7)}-${dd(new Date(Date.UTC(a, m, 0)).getUTCDate())}` };
   } else if (gr?.periodo) periodo = gr.periodo;
   else if (ah?.periodo) periodo = ah.periodo;
+  else if (adicFerias?.inicioFerias) periodo = { inicio: `${adicFerias.inicioFerias.slice(0, 7)}-01`, fim: ultimoDia(adicFerias.inicioFerias) };
   return {
     nup: nup ? mascaraNumeroProcesso(nup) : null, ano, dataRequerimento, averbacao, periodo, auxFard,
     ...(gr ? { gratRep: gr.dados } : {}),
     ...(ah ? { adicHab: ah.dados } : {}),
+    ...(adicFerias ? { adicFerias } : {}),
     pecas: pecas.map((p) => ({
       nome: p.nome, tipo: p.tipo,
       uso: usos.get(p)?.join("; ") ?? (p.tipo === "ficha" ? "ficha financeira (valores recebidos e dados do militar)"

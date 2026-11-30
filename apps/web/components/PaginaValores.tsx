@@ -15,6 +15,8 @@ import { temAnaliseAdicHab } from "@/lib/analise-adic-hab";
 import { dadosGratMensal, gratMensalAutomatico, planoGratMensal } from "@/lib/grat-mensal";
 import { leituraGuardada } from "@/lib/processo-completo";
 import { auxFardAutomatico, dadosAuxFard, planoAuxFard } from "@/lib/aux-fard";
+import { adicFeriasAutomatico, dadosAdicFerias, planoAdicFerias } from "@/lib/adic-ferias";
+import { PainelAdicFerias } from "@/components/PainelAdicFerias";
 import { textoBoletim } from "@/lib/averbacao";
 import { fichasLidasValidas } from "@/lib/receitas";
 import { supabaseServidor } from "@/lib/supabase/server";
@@ -89,6 +91,19 @@ export async function PaginaValores({ id, tipo, proximaEtapa, importado }: {
     planoAh = planoAdicHab({ ...entradaAh, dados: dadosAh });
     notas = planoAh.notas;
   }
+  // Adicional de Férias automático: quadro e cálculo em "Lançar valor devido"
+  const autoAfe = adicFeriasAutomatico(processo);
+  const dadosAfe = dadosAdicFerias(processo.complementos);
+  let planoAfe = null, entradaAfe = null;
+  if (autoAfe && tipo === "devido") {
+    const { data } = await (await supabaseServidor()).from("processo").select("fichas_lidas").eq("id", id).maybeSingle();
+    entradaAfe = {
+      fichas: fichasLidasValidas(data?.fichas_lidas), dataRequerimento: processo.data_requerimento,
+      periodoInicio: processo.periodo_inicio, averbacao: textoBoletim(processo), hoje: new Date().toISOString().slice(0, 10),
+    };
+    planoAfe = planoAdicFerias({ ...entradaAfe, dados: dadosAfe });
+    notas = planoAfe.notas;
+  }
   return (
     <div className="space-y-5">
       {importado && (
@@ -136,8 +151,15 @@ export async function PaginaValores({ id, tipo, proximaEtapa, importado }: {
           <Link href={`/processos/${id}/devidos`} className="underline">Lançar valor devido</Link>. Confira; o que você digitar não é sobrescrito.
         </Aviso>
       )}
+      {planoAfe && <PainelAdicFerias processoId={id} dados={dadosAfe} plano={planoAfe} entrada={entradaAfe} bloqueado={bloqueado} />}
+      {autoAfe && tipo === "recebido" && (
+        <Aviso tipo="info">
+          Adicional de Férias: o recebido é o adicional pago nas fichas ligado a estas férias, no quadro de{" "}
+          <Link href={`/processos/${id}/devidos`} className="underline">Lançar valor devido</Link>. O que você digitar não é sobrescrito.
+        </Aviso>
+      )}
       {/* o envio de contracheque e fichas fica só em "Informações" (pedido do usuário) */}
-      <ValoresMensais key={autoGr || autoAf || autoGm || autoAh ? processo.atualizado_em : undefined}
+      <ValoresMensais key={autoGr || autoAf || autoGm || autoAh || autoAfe ? processo.atualizado_em : undefined}
         processoId={id} tipo={tipo} proximaEtapa={proximaEtapa} bloqueado={bloqueado} rubricas={rub}
         inicio={mesDeData(processo.periodo_inicio)} fim={mesDeData(processo.periodo_fim)}
         linhas={lancamentos.filter((l) => l.tipo === tipo).map(({ ano, mes, posicao, valor }) => ({ ano, mes, posicao, valor }))}
