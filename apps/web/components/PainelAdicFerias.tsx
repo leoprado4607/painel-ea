@@ -9,6 +9,7 @@ import { planoAdicFerias, type DadosAdicFerias, type PlanoAdicFerias } from "@/l
 import { formatarReais } from "@/lib/dinheiro";
 import { categoriaSoldo, SOLDOS } from "@/lib/soldos";
 import { MESES_CURTOS } from "@/lib/tipos";
+import { QuadroFeriasProporcionais } from "@/components/QuadroFeriasProporcionais";
 
 const br = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`;
 const R = (v: number | null) => (v === null ? "—" : `R$ ${formatarReais(v)}`);
@@ -58,6 +59,7 @@ export function PainelAdicFerias({ processoId, dados, plano, entrada, bloqueado 
     </div>
   );
   const fracao = aoVivo.tipo === "rx" ? "2/9" : "1/3";
+  const proporcional = d.modo === "proporcional" && aoVivo.proporcional ? aoVivo.proporcional : null;
   const posto = aoVivo.categoria ? categoriaSoldo(aoVivo.categoria)?.nome ?? "—" : "—";
 
   return (
@@ -71,6 +73,17 @@ export function PainelAdicFerias({ processoId, dados, plano, entrada, bloqueado 
         </p>
       </div>
 
+      <div className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2" role="radiogroup" aria-label="Situação das férias">
+        <label className="flex items-center gap-2"><input type="radio" name="af-modo" disabled={bloqueado} checked={d.modo !== "proporcional"} onChange={() => mudar({ modo: "gozo" })} />Férias gozadas: diferença do adicional pago</label>
+        <label className="flex items-center gap-2"><input type="radio" name="af-modo" disabled={bloqueado} checked={d.modo === "proporcional"} onChange={() => mudar({ modo: "proporcional" })} />Férias proporcionais na exclusão (licenciamento, inatividade)</label>
+      </div>
+
+      {proporcional && (
+        <QuadroFeriasProporcionais id="af-prop" d={d} mudar={mudar} plano={proporcional} pagamentos={plano.proporcional?.pagamentos ?? proporcional.pagamentos}
+          vinculos={vinculos} aoVincular={(c, v) => setVinculos((x) => ({ ...x, [c]: v }))} rubrica={aoVivo.rubrica} bloqueado={bloqueado} />
+      )}
+
+      {!proporcional && (<>
       <div className="grid gap-5 lg:grid-cols-2">
         <div>
           <h3 className="rotulo-secao">Cálculo</h3>
@@ -116,7 +129,10 @@ export function PainelAdicFerias({ processoId, dados, plano, entrada, bloqueado 
         </div>
       </div>
 
+      </>)}
+
       <fieldset disabled={bloqueado} className="space-y-5">
+        {!proporcional && (<>
         <div className="grid gap-3 sm:grid-cols-3">
           <div>
             <label htmlFor="af-inicio" className="rotulo">Início das férias (BI da concessão)</label>
@@ -169,6 +185,8 @@ export function PainelAdicFerias({ processoId, dados, plano, entrada, bloqueado 
           )}
           <p className="ajuda mt-1">Marque o adicional pago por estas férias (e algum complemento já pago em folha); os demais são de outras férias.</p>
         </div>
+
+        </>)}
 
         {(sugeridos.explicacao || sugeridos.documentos.length > 0 || textosEditados) && (
           <QuadroTextosVerso sugeridos={sugeridos} editados={textosEditados} aoEditar={setTextosEditados}

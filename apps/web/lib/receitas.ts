@@ -15,6 +15,7 @@ import { dadosGratMensal, gratMensalAutomatico, planoGratMensal, rubricasGratMen
 import { adicHabAutomatico, dadosAdicHab, planoAdicHab, RUBRICA_ADIC_HAB, rubricasAdicHab } from "./adic-hab";
 import { auxFardAutomatico, dadosAuxFard, planoAuxFard, rubricasAuxFard } from "./aux-fard";
 import { adicFeriasAutomatico, dadosAdicFerias, planoAdicFerias, rubricasAdicFerias } from "./adic-ferias";
+import { dadosIndenizFerias, indenizFeriasAutomatico, planoIndenizFerias, rubricasIndenizFerias } from "./indeniz-ferias";
 import { recebidosPosPeriodo } from "./pos-periodo";
 import type { sessao } from "./sessao";
 
@@ -114,7 +115,7 @@ export async function preencherReceitas(supabase: Supabase, processoId: string):
   if (gratMensalAutomatico(p)) return preencherGratMensal(supabase, processoId, p);
   if (adicHabAutomatico(p)) return preencherAdicHab(supabase, processoId, p);
   if (auxFardAutomatico(p)) return preencherAuxFard(supabase, processoId, p);
-  if (adicFeriasAutomatico(p)) return preencherAdicFerias(supabase, processoId, p);
+  if (adicFeriasAutomatico(p) || indenizFeriasAutomatico(p)) return preencherAdicFerias(supabase, processoId, p);
   const [{ data: rubricas }, existentes, tabela] = await Promise.all([
     supabase.from("processo_rubrica").select("posicao, codigo, tipo").eq("processo_id", processoId),
     // todos: um digitado que ficasse de fora da leitura seria sobrescrito pela ficha
@@ -338,23 +339,26 @@ async function preencherAuxFard(
 }
 
 /**
- * Adicional de Férias (lib/adic-ferias): rubrica AD2/ADX, devido e recebido no mês de início das férias.
+ * Adicional de Férias (lib/adic-ferias): rubrica AD2/ADX, devido e recebido no mês de início das férias (no modo
+ * proporcional, no mês da exclusão). Também a Indenização de Férias (lib/indeniz-ferias): rubrica A94, no mês da exclusão.
  * Os recebidos de outras rubricas vindos das fichas saem; os digitados ficam.
  */
 async function preencherAdicFerias(
   supabase: Supabase, processoId: string,
-  p: { periodo_inicio: string | null; fichas_lidas: unknown; complementos: unknown; data_requerimento: string | null },
+  p: { periodo_inicio: string | null; periodo_fim: string | null; fichas_lidas: unknown; complementos: unknown; data_requerimento: string | null; especie_divida: string | null },
 ) {
   const [{ data: rubricas }, lanc] = await Promise.all([
     supabase.from("processo_rubrica").select("posicao, codigo, tipo").eq("processo_id", processoId),
     buscarTodas<Existente & { tipo: string }>((de, ate) => supabase.from("lancamento").select("tipo, ano, mes, posicao, origem").eq("processo_id", processoId)
       .order("tipo").order("ano").order("mes").order("posicao").range(de, ate)),
   ]);
-  const plano = planoAdicFerias({
-    fichas: fichasLidasValidas(p.fichas_lidas), dados: dadosAdicFerias(p.complementos), dataRequerimento: p.data_requerimento,
-    periodoInicio: p.periodo_inicio, hoje: hoje(),
-  });
-  const { mudadas, posicao } = rubricasAdicFerias((rubricas ?? []).map((r) => ({ posicao: r.posicao, codigo: r.codigo ?? "", tipo: r.tipo ?? "" })), plano.rubrica);
+  const entrada = {
+    fichas: fichasLidasValidas(p.fichas_lidas), dataRequerimento: p.data_requerimento, periodoInicio: p.periodo_inicio, periodoFim: p.periodo_fim, hoje: hoje(),
+  };
+  const lista = (rubricas ?? []).map((r) => ({ posicao: r.posicao, codigo: r.codigo ?? "", tipo: r.tipo ?? "" }));
+  const indeniz = indenizFeriasAutomatico(p);
+  const plano = indeniz ? planoIndenizFerias({ ...entrada, dados: dadosIndenizFerias(p.complementos) }) : planoAdicFerias({ ...entrada, dados: dadosAdicFerias(p.complementos) });
+  const { mudadas, posicao } = indeniz ? rubricasIndenizFerias(lista) : rubricasAdicFerias(lista, plano.rubrica);
   if (mudadas.length) {
     const { error } = await supabase.from("processo_rubrica")
       .upsert(mudadas.map((r) => ({ processo_id: processoId, posicao: r.posicao, codigo: r.codigo, tipo: r.tipo })));

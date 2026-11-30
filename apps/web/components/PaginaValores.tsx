@@ -17,6 +17,8 @@ import { leituraGuardada } from "@/lib/processo-completo";
 import { auxFardAutomatico, dadosAuxFard, planoAuxFard } from "@/lib/aux-fard";
 import { adicFeriasAutomatico, dadosAdicFerias, planoAdicFerias } from "@/lib/adic-ferias";
 import { PainelAdicFerias } from "@/components/PainelAdicFerias";
+import { PainelIndenizFerias } from "@/components/PainelIndenizFerias";
+import { dadosIndenizFerias, indenizFeriasAutomatico, planoIndenizFerias } from "@/lib/indeniz-ferias";
 import { textoBoletim } from "@/lib/averbacao";
 import { fichasLidasValidas } from "@/lib/receitas";
 import { supabaseServidor } from "@/lib/supabase/server";
@@ -99,10 +101,23 @@ export async function PaginaValores({ id, tipo, proximaEtapa, importado }: {
     const { data } = await (await supabaseServidor()).from("processo").select("fichas_lidas").eq("id", id).maybeSingle();
     entradaAfe = {
       fichas: fichasLidasValidas(data?.fichas_lidas), dataRequerimento: processo.data_requerimento,
-      periodoInicio: processo.periodo_inicio, averbacao: textoBoletim(processo), hoje: new Date().toISOString().slice(0, 10),
+      periodoInicio: processo.periodo_inicio, periodoFim: processo.periodo_fim, averbacao: textoBoletim(processo), hoje: new Date().toISOString().slice(0, 10),
     };
     planoAfe = planoAdicFerias({ ...entradaAfe, dados: dadosAfe });
     notas = planoAfe.notas;
+  }
+  // Indenização de Férias automática: quadro e cálculo em "Lançar valor devido"
+  const autoIfe = indenizFeriasAutomatico(processo);
+  const dadosIfe = dadosIndenizFerias(processo.complementos);
+  let planoIfe = null, entradaIfe = null;
+  if (autoIfe && tipo === "devido") {
+    const { data } = await (await supabaseServidor()).from("processo").select("fichas_lidas").eq("id", id).maybeSingle();
+    entradaIfe = {
+      fichas: fichasLidasValidas(data?.fichas_lidas), dataRequerimento: processo.data_requerimento,
+      periodoInicio: processo.periodo_inicio, periodoFim: processo.periodo_fim, averbacao: textoBoletim(processo), hoje: new Date().toISOString().slice(0, 10),
+    };
+    planoIfe = planoIndenizFerias({ ...entradaIfe, dados: dadosIfe });
+    notas = planoIfe.notas;
   }
   return (
     <div className="space-y-5">
@@ -152,6 +167,13 @@ export async function PaginaValores({ id, tipo, proximaEtapa, importado }: {
         </Aviso>
       )}
       {planoAfe && <PainelAdicFerias processoId={id} dados={dadosAfe} plano={planoAfe} entrada={entradaAfe} bloqueado={bloqueado} />}
+      {planoIfe && <PainelIndenizFerias processoId={id} dados={dadosIfe} plano={planoIfe} entrada={entradaIfe} bloqueado={bloqueado} />}
+      {autoIfe && tipo === "recebido" && (
+        <Aviso tipo="info">
+          Indenização de Férias: o recebido é a indenização paga nas fichas ligada a estas férias, no quadro de{" "}
+          <Link href={`/processos/${id}/devidos`} className="underline">Lançar valor devido</Link>. O que você digitar não é sobrescrito.
+        </Aviso>
+      )}
       {autoAfe && tipo === "recebido" && (
         <Aviso tipo="info">
           Adicional de Férias: o recebido é o adicional pago nas fichas ligado a estas férias, no quadro de{" "}

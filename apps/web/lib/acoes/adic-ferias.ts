@@ -6,6 +6,7 @@ import { fichasLidasValidas, preencherReceitas } from "@/lib/receitas";
 import { sessao } from "@/lib/sessao";
 import { gravarTextosVerso, textosSugeridos, type TextosVerso } from "@/lib/textos-verso";
 import { categoriaSoldo } from "@/lib/soldos";
+import { limparDadosProporcionais } from "@/lib/ferias-proporcionais";
 
 const data = (v: unknown) => (typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : "");
 const texto = (v: unknown, n: number) => (typeof v === "string" ? v.trim().slice(0, n) : "");
@@ -18,6 +19,7 @@ const periodoDoMes = (d: string) => {
 
 /** Limpa o que vem da tela (só os campos conhecidos, com a forma certa). */
 function limpar(d: DadosAdicFerias): DadosAdicFerias {
+  if (d.modo === "proporcional") return { modo: "proporcional", ...limparDadosProporcionais(d) };
   const ids = new Set(PARCELAS.map((p) => p.id));
   const percentuais = Object.fromEntries(Object.entries(d.percentuais ?? {})
     .filter(([k, v]) => ids.has(k) && k !== "soldo" && typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 200)
@@ -44,17 +46,20 @@ export async function salvarAdicFerias(processoId: string, dados: DadosAdicFeria
   try {
     const { supabase } = await sessao();
     const { data: p } = await supabase.from("processo")
-      .select("situacao, especie_divida, complementos, periodo_inicio, fichas_lidas, data_requerimento, documento_averbacao, adt_numero, adt_boletim, bi_numero, bi_data, om_averbacao")
+      .select("situacao, especie_divida, complementos, periodo_inicio, periodo_fim, fichas_lidas, data_requerimento, documento_averbacao, adt_numero, adt_boletim, bi_numero, bi_data, om_averbacao")
       .eq("id", processoId).maybeSingle();
     if (!p) return { erro: "Processo não encontrado." };
     if (p.situacao !== "rascunho") return { erro: "Processo já emitido. Use “Corrigir” na aba Impressão para alterar." };
     if (!adicFeriasAutomatico(p)) return { erro: "Este processo não usa o cálculo automático do Adicional de Férias." };
     const adicFerias = limpar(dados);
     const complementos: Record<string, unknown> = { ...((p.complementos as object) ?? {}), adicFerias };
-    const periodo = adicFerias.inicioFerias ? periodoDoMes(adicFerias.inicioFerias) : null;
+    // gozo: o mês de início das férias; proporcional: do início do período aquisitivo à exclusão
+    const periodo = adicFerias.modo === "proporcional"
+      ? (adicFerias.inicioPeriodo && adicFerias.dataExclusao ? { periodo_inicio: adicFerias.inicioPeriodo, periodo_fim: adicFerias.dataExclusao } : null)
+      : adicFerias.inicioFerias ? periodoDoMes(adicFerias.inicioFerias) : null;
     const plano = planoAdicFerias({
       fichas: fichasLidasValidas(p.fichas_lidas), dados: adicFerias, dataRequerimento: p.data_requerimento,
-      periodoInicio: periodo?.periodo_inicio ?? p.periodo_inicio, averbacao: textoBoletim(p), hoje: new Date().toISOString().slice(0, 10),
+      periodoInicio: periodo?.periodo_inicio ?? p.periodo_inicio, periodoFim: periodo?.periodo_fim ?? p.periodo_fim, averbacao: textoBoletim(p), hoje: new Date().toISOString().slice(0, 10),
     });
     const erroTextos = gravarTextosVerso({ complementos, quadro: adicFerias, sugeridos: textosSugeridos(plano.textos), editados: textosEditados, usar: usarTextos });
     if (erroTextos) return { erro: erroTextos };

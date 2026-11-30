@@ -90,7 +90,7 @@ export const MSG_ADMIN_NAO_EMITE =
 
 /** Espécies da dívida (lista definida em 21/10/2026), em ordem alfabética. */
 export const ESPECIES_DIVIDA = [
-  "Adicional de Férias", "Adicional Habilitação", "Adicional Natalino", "Adicional Permanência", "Auxílio fardamento", "Auxílio Funeral",
+  "Adicional de Férias", "Indenização de Férias", "Adicional Habilitação", "Adicional Natalino", "Adicional Permanência", "Auxílio fardamento", "Auxílio Funeral",
   "Auxílio Natalidade", "Auxílio pré-escolar", "Auxílio Transporte", "Compensação Orgânica", "Complemento de salário mínimo",
   "Diferença de soldo",
   "Férias / Indenização de férias", "Gratificação de Localidade Especial", "Gratificação de Representação",

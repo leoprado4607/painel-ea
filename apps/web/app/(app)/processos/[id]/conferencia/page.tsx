@@ -12,6 +12,7 @@ import { dadosGratRep, gratRepAutomatico, planoGratRep } from "@/lib/grat-rep";
 import { dadosGratMensal, gratMensalAutomatico, planoGratMensal } from "@/lib/grat-mensal";
 import { adicHabAutomatico, dadosAdicHab, planoAdicHab } from "@/lib/adic-hab";
 import { adicFeriasAutomatico, dadosAdicFerias, planoAdicFerias } from "@/lib/adic-ferias";
+import { dadosIndenizFerias, indenizFeriasAutomatico, planoIndenizFerias } from "@/lib/indeniz-ferias";
 import { auxFardAutomatico, dadosAuxFard, planoAuxFard, tetoArt19 } from "@/lib/aux-fard";
 import { fichasLidasValidas } from "@/lib/receitas";
 import Link from "next/link";
@@ -70,7 +71,16 @@ export default async function Conferencia({ params }: { params: Promise<{ id: st
     const { data } = await supabase.from("processo").select("fichas_lidas").eq("id", id).maybeSingle();
     const p = planoAdicFerias({
       fichas: fichasLidasValidas(data?.fichas_lidas), dados: dadosAdicFerias(processo.complementos), dataRequerimento: processo.data_requerimento,
-      periodoInicio: processo.periodo_inicio, hoje: new Date().toISOString().slice(0, 10),
+      periodoInicio: processo.periodo_inicio, periodoFim: processo.periodo_fim, hoje: new Date().toISOString().slice(0, 10),
+    });
+    avisosGr = [...p.alertas.map((a) => `${a.codigo}: ${a.descricao}`), ...p.pendencias];
+  }
+  // Indenização de Férias automática: alertas e pendências do quadro
+  if (indenizFeriasAutomatico(processo)) {
+    const { data } = await supabase.from("processo").select("fichas_lidas").eq("id", id).maybeSingle();
+    const p = planoIndenizFerias({
+      fichas: fichasLidasValidas(data?.fichas_lidas), dados: dadosIndenizFerias(processo.complementos), dataRequerimento: processo.data_requerimento,
+      periodoInicio: processo.periodo_inicio, periodoFim: processo.periodo_fim, hoje: new Date().toISOString().slice(0, 10),
     });
     avisosGr = [...p.alertas.map((a) => `${a.codigo}: ${a.descricao}`), ...p.pendencias];
   }

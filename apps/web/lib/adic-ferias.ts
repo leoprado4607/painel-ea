@@ -23,6 +23,7 @@
 import type { FichaLida } from "./receitas";
 import { categoriasComSoldo, categoriaSoldo, soldoNaData } from "./soldos";
 import type { TextosVerso } from "@/lib/textos-verso";
+import { CODIGOS_VERBA, PARCELAS, planoFeriasProporcionais, type DadosFeriasProporcionais, type PlanoFeriasProporcionais } from "./ferias-proporcionais";
 
 export const ESPECIE_ADIC_FERIAS = "Adicional de Férias";
 export const RUBRICA_ADIC_FERIAS = "AD2 - ADICIONAL FERIAS";
@@ -37,26 +38,17 @@ const ATRASADO: Record<TipoFerias, Set<string>> = {
   rx: new Set(["AR0091", "ER0091", "FR0091", "ADW"]),
 };
 /** Todos os códigos de adicional de férias (a prévia das fichas não os lista como "não usados"). */
-export const CODIGOS_ADIC_FERIAS = new Set([...PAGO.normal, ...PAGO.rx, ...ATRASADO.normal, ...ATRASADO.rx]);
+export const CODIGOS_ADIC_FERIAS = new Set([...PAGO.normal, ...PAGO.rx, ...ATRASADO.normal, ...ATRASADO.rx, ...CODIGOS_VERBA.adicional]);
 
-/** Parcelas da remuneração (soldo primeiro). */
-export const PARCELAS: { id: string; nome: string; codigos: string[] }[] = [
-  { id: "soldo", nome: "Soldo", codigos: ["NR0001", "A01"] },
-  { id: "tempo", nome: "Adicional de tempo de serviço", codigos: ["NR0002", "A02"] },
-  { id: "habilitacao", nome: "Adicional de habilitação", codigos: ["NR0003", "A03"] },
-  { id: "permanencia", nome: "Adicional de permanência", codigos: ["NR0004", "A04"] },
-  { id: "loc-a", nome: "Gratificação de localidade especial A", codigos: ["NR0007", "A07"] },
-  { id: "loc-b", nome: "Gratificação de localidade especial B", codigos: ["NR0008", "A08"] },
-  { id: "corg-rx", nome: "Compensação orgânica (raio-X)", codigos: ["NR0009", "A09"] },
-  { id: "corg-pqdt", nome: "Compensação orgânica (paraquedista)", codigos: ["NR0010", "A10"] },
-  { id: "corg-outras", nome: "Compensação orgânica (outras)", codigos: ["A11", "A12", "A13"] },
-  { id: "militar", nome: "Adicional militar", codigos: ["NR0014", "A14"] },
-  { id: "rep-cmdo", nome: "Gratificação de representação de comando", codigos: ["A16"] },
-  { id: "disponibilidade", nome: "Adicional de compensação por disponibilidade militar", codigos: ["NR0170", "AL0"] },
-];
+export { PARCELAS };
 
-/** O que o operador informa no quadro (complementos.adicFerias). */
-export interface DadosAdicFerias {
+/**
+ * O que o operador informa no quadro (complementos.adicFerias). No modo "proporcional" (exclusão do serviço ativo sem
+ * gozo: licenciamento do serviço militar inicial, inatividade), valem os campos de lib/ferias-proporcionais.
+ */
+export interface DadosAdicFerias extends DadosFeriasProporcionais {
+  /** "gozo" (padrão): diferença do adicional das férias gozadas; "proporcional": adicional proporcional na exclusão. */
+  modo?: "gozo" | "proporcional";
   /** Textos do verso editados pelo operador (lib/textos-verso); sem eles, valem os sugeridos pelo cálculo. */
   textosVerso?: TextosVerso;
   /** Início das férias ("AAAA-MM-DD"), pelo BI da concessão. */
@@ -105,6 +97,8 @@ export interface PlanoAdicFerias {
   alertas: Alerta[];
   pendencias: string[];
   textos: { explicacao: string | null; documentos: string[] };
+  /** Modo proporcional: o plano das férias proporcionais (os campos acima repetem o essencial dele). */
+  proporcional?: PlanoFeriasProporcionais;
 }
 
 const k = (ano: number, mes: number) => ano * 12 + mes;
@@ -151,8 +145,9 @@ function porMes(fichas: FichaLida[], codigos: Set<string>) {
  */
 export function planoAdicFerias(entrada: {
   fichas: FichaLida[]; dados: DadosAdicFerias; dataRequerimento?: string | null; periodoInicio?: string | null;
-  averbacao?: string | null; hoje: string;
+  averbacao?: string | null; hoje: string; periodoFim?: string | null;
 }): PlanoAdicFerias {
+  if (entrada.dados.modo === "proporcional") return doProporcional(entrada);
   const { fichas, dados, hoje } = entrada;
   const tipo: TipoFerias = dados.tipo === "rx" ? "rx" : "normal";
   const fracao = tipo === "rx" ? 2 / 9 : 1 / 3;
@@ -319,6 +314,18 @@ export function planoAdicFerias(entrada: {
     tipo, fracao, competencia, mesReferencia: mRef !== null ? deK(mRef) : null, categoria, categoriaSugerida, soldo, parcelas,
     remuneracao, devido, pagamentos, recebido, categoriaPaga, mesPagamento, diferenca, rubrica, prescricao, devidos, recebidos,
     notas, alertas, pendencias, textos: { explicacao, documentos },
+  };
+}
+
+/** Modo proporcional: o plano comum (lib/ferias-proporcionais) na forma do plano do adicional. */
+function doProporcional(entrada: Parameters<typeof planoAdicFerias>[0]): PlanoAdicFerias {
+  const p = planoFeriasProporcionais({ ...entrada, verba: "adicional" });
+  return {
+    tipo: "normal", fracao: p.fracao, competencia: p.competencia, mesReferencia: p.mesReferencia, categoria: p.categoria,
+    categoriaSugerida: p.categoriaSugerida, soldo: p.soldo, parcelas: p.parcelas, remuneracao: p.remuneracao, devido: p.devido,
+    pagamentos: p.pagamentos.map((x) => ({ ...x, atrasado: false })), recebido: p.recebido, categoriaPaga: null, mesPagamento: null,
+    diferenca: p.diferenca, rubrica: RUBRICA_ADIC_FERIAS, prescricao: p.prescricao, devidos: p.devidos, recebidos: p.recebidos,
+    notas: p.notas, alertas: p.alertas, pendencias: p.pendencias, textos: p.textos, proporcional: p,
   };
 }
 

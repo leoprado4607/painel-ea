@@ -64,6 +64,13 @@ export interface Complementos {
   calculoAutomaticoAdicFerias?: boolean;
   /** Dados do quadro do Adicional de Férias (apps/web/lib/adic-ferias, DadosAdicFerias). */
   adicFerias?: Record<string, unknown>;
+  /**
+   * Processo criado a partir de 30/11/2026: segue o cálculo automático da Indenização de Férias (apps/web/lib/indeniz-ferias).
+   * Os anteriores não têm a marca e não mudam.
+   */
+  calculoAutomaticoIndenizFerias?: boolean;
+  /** Dados do quadro da Indenização de Férias (apps/web/lib/indeniz-ferias, DadosIndenizFerias). */
+  indenizFerias?: Record<string, unknown>;
 }
 
 export interface RecebidoPosPeriodo { ano: number; mes: number; posicao: number; valor: number }

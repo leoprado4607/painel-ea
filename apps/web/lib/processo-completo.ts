@@ -8,6 +8,7 @@ import type { DadosAuxFard } from "./aux-fard";
 import type { DadosGratRep } from "./grat-rep";
 import { tipoPeloPercentual, type DadosAdicHab } from "./adic-hab";
 import type { DadosAdicFerias } from "./adic-ferias";
+import type { DadosIndenizFerias } from "./indeniz-ferias";
 import { mascaraNumeroProcesso } from "./numero-processo";
 
 export type TipoPeca = "ficha" | "contracheque" | "texto" | "imagem" | "grande" | "ignorada";
@@ -28,6 +29,7 @@ export interface LeituraProcesso {
   gratRep?: DadosGratRep;
   adicHab?: DadosAdicHab;
   adicFerias?: DadosAdicFerias;
+  indenizFerias?: DadosIndenizFerias;
   /** O que foi lido de cada peça (para a tela). */
   pecas: { nome: string; tipo: TipoPeca; uso: string }[];
   avisos: string[];
@@ -93,7 +95,7 @@ const ehRequerimento = (p: Peca) => !ehInformacao(p) && (/^\d+\. ?REQUERIMENTO/.
  * Lê as peças de texto do processo. A Informação de Requerimento (analisada pela OM) vem antes do requerimento e do
  * DIEx de encaminhamento para a data e o posto da promoção.
  */
-export function lerProcesso(pecas: Peca[], especie: "aux-fard" | "grat-rep" | "adic-hab" | "adic-ferias" = "aux-fard"): LeituraProcesso {
+export function lerProcesso(pecas: Peca[], especie: "aux-fard" | "grat-rep" | "adic-hab" | "adic-ferias" | "indeniz-ferias" = "aux-fard"): LeituraProcesso {
   const avisos: string[] = [];
   const usos = new Map<Peca, string[]>();
   const usar = (p: Peca, u: string) => usos.set(p, [...(usos.get(p) ?? []), u]);
@@ -191,9 +193,29 @@ export function lerProcesso(pecas: Peca[], especie: "aux-fard" | "grat-rep" | "a
   // Adicional de Habilitação: conclusão do curso, período, percentuais, curso, ato e promoções
   const ah = especie === "adic-hab" ? lerAdicHab([...infos, ...(req ? [req] : []), ...comTexto.filter((p) => !infos.includes(p) && p !== req)], usar) : null;
 
+  // Férias proporcionais na exclusão (Adicional de Férias proporcional e Indenização de Férias): "Data de praça: 1º MAR 20"
+  // e "Data de licenciamento: 13 JAN 21", da Informação
+  let exclusao: { inicio: string; fim: string } | null = null;
+  if (especie === "adic-ferias" || especie === "indeniz-ferias") {
+    for (const p of fontes) {
+      const t = T(p).replace(/(\d)O /g, "$1 ");
+      const mi = new RegExp(String.raw`DATA DE (?:PRACA|INCORPORACAO):? (?:${DATA})`).exec(t);
+      const mf = new RegExp(String.raw`DATA D[EO] (?:LICENCIAMENTO|EXCLUSAO|DESLIGAMENTO):? (?:${DATA})`).exec(t);
+      const inicio = mi ? primeiraData(mi[0]) : null, fim = mf ? primeiraData(mf[0]) : null;
+      if (inicio && fim && fim > inicio) { exclusao = { inicio, fim }; usar(p, "data de praça e de licenciamento"); break; }
+    }
+  }
+  let indenizFerias: DadosIndenizFerias | undefined;
+  if (especie === "indeniz-ferias") {
+    indenizFerias = exclusao ? { inicioPeriodo: exclusao.inicio, dataExclusao: exclusao.fim, motivo: "licenciamento" } : { motivo: "licenciamento" };
+    if (!exclusao) avisos.push("Não encontrei a data de praça e a de licenciamento: preencha no quadro da Indenização de Férias (Lançar valor devido).");
+  }
+
   // Adicional de Férias: início das férias ("férias ... 08 DEZ 25 a 06 JAN 2026") e a promoção lida acima
   let adicFerias: DadosAdicFerias | undefined;
-  if (especie === "adic-ferias") {
+  if (especie === "adic-ferias" && exclusao) {
+    adicFerias = { modo: "proporcional", inicioPeriodo: exclusao.inicio, dataExclusao: exclusao.fim, motivo: "licenciamento" };
+  } else if (especie === "adic-ferias") {
     adicFerias = { tipo: "normal" };
     if (auxFard.fato2?.data) { adicFerias.dataPromocao = auxFard.fato2.data; adicFerias.categoria = auxFard.fato2.categoria; }
     if (auxFard.ato2) adicFerias.atoPromocao = auxFard.ato2;
@@ -233,12 +255,14 @@ export function lerProcesso(pecas: Peca[], especie: "aux-fard" | "grat-rep" | "a
     periodo = { inicio: `${auxFard.fato2.data.slice(0, 7)}-01`, fim: `${auxFard.fato2.data.slice(0, 7)}-${dd(new Date(Date.UTC(a, m, 0)).getUTCDate())}` };
   } else if (gr?.periodo) periodo = gr.periodo;
   else if (ah?.periodo) periodo = ah.periodo;
+  else if (exclusao) periodo = { inicio: exclusao.inicio, fim: exclusao.fim };
   else if (adicFerias?.inicioFerias) periodo = { inicio: `${adicFerias.inicioFerias.slice(0, 7)}-01`, fim: ultimoDia(adicFerias.inicioFerias) };
   return {
     nup: nup ? mascaraNumeroProcesso(nup) : null, ano, dataRequerimento, averbacao, periodo, auxFard,
     ...(gr ? { gratRep: gr.dados } : {}),
     ...(ah ? { adicHab: ah.dados } : {}),
     ...(adicFerias ? { adicFerias } : {}),
+    ...(indenizFerias ? { indenizFerias } : {}),
     pecas: pecas.map((p) => ({
       nome: p.nome, tipo: p.tipo,
       uso: usos.get(p)?.join("; ") ?? (p.tipo === "ficha" ? "ficha financeira (valores recebidos e dados do militar)"
