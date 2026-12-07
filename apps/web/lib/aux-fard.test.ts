@@ -153,6 +153,11 @@ describe("Auxílio-fardamento automático", () => {
     // jan/2022 está a mais de 12 meses do fato: não é sugerido como anterior
     expect(codigos(p)).toEqual(expect.arrayContaining(["SEM_AUXILIO_ANTERIOR", "AUX_FARD_NAS_FICHAS"]));
     expect(p.textos.explicacao).toContain("completou 3 anos na graduação de Segundo-Sargento em 10 MAI 23; na época, só recebeu a diferença");
+    // todos os meses das fichas são analisados (07/12/2026): o pago antes do fato, fora dos 12 meses, também é avisado
+    expect(p.anosAnalisados).toEqual([2022, 2023, 2025]);
+    expect(p.alertas.find((x) => x.codigo === "AUX_FARD_ANTES_DO_FATO")!.descricao).toContain("01/2022");
+    expect(p.alertas.find((x) => x.codigo === "SEM_AUXILIO_ANTERIOR")!.descricao).toContain("NR0056 de R$ 3.825,00 em 01/2022");
+    expect(p.alertas.some((x) => x.codigo === "FICHA_AUSENTE" && x.descricao.includes("2024"))).toBe(true);
     // o operador liga jan/2022 como anterior: mais de 1 ano antes, fora da tese
     const q = planoAuxFard({ fichas, hoje, dados: { fato2: { tipo: "trienio", data: "2023-05-10", categoria: "2-sgt" }, vinculos: { "2022-1-NR0056": 1, "2023-6-NR0056": 2 } } });
     expect(codigos(q)).toContain("FORA_DA_TESE");

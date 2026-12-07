@@ -205,6 +205,7 @@ export function PainelAuxFard({ processoId, dados, plano, entrada, bloqueado }: 
 
         <div>
           <h3 className="rotulo-secao">Auxílio-fardamento nas fichas financeiras</h3>
+          {plano.anosAnalisados.length > 0 && <p className="ajuda mb-2">Procurado em todos os meses das fichas de {plano.anosAnalisados.join(", ")}, qualquer que seja a data do fato.</p>}
           {plano.pagamentos.length === 0 ? (
             <p className="text-sm text-suave">Nenhum auxílio-fardamento (NR/AR/ER 0056 e 0057; A56, A57, A26 ou AEG) nas fichas enviadas.</p>
           ) : (

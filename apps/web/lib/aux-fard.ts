@@ -117,6 +117,8 @@ export interface PlanoAuxFard {
   alertas: Alerta[];
   pendencias: string[];
   textos: { explicacao: string | null; documentos: string[] };
+  /** Anos das fichas em que o auxílio-fardamento foi procurado (todos os meses de cada um). */
+  anosAnalisados: number[];
 }
 
 const k = (ano: number, mes: number) => ano * 12 + mes;
@@ -352,7 +354,10 @@ export function planoAuxFard(entrada: {
       if (dias >= 365 + 31) alertas.push({ codigo: "FORA_DA_TESE", descricao: `O auxílio anterior (${mm(anterior.ano, anterior.mes)}) é de mais de 1 ano antes de ${br(data2)}: a restrição do art. 61 não se aplicava.` });
       else if (dias < 0) alertas.push({ codigo: "FORA_DA_TESE", descricao: "O auxílio anterior é posterior ao fato: confira a ligação dos pagamentos." });
     } else {
-      alertas.push({ codigo: "SEM_AUXILIO_ANTERIOR", descricao: `Nenhum auxílio-fardamento nas fichas nos 12 meses antes de ${br(data2)}: confira por que o auxílio ${fatoCobrado} não foi pago à época (a tese é a restrição de 1 ano do art. 61) e se a ficha do ano anterior foi enviada.` });
+      // os pagos antes do fato, mas fora dos 12 meses, também são citados (todos os meses das fichas são analisados)
+      const antes = pagamentos.filter((x) => k(x.ano, x.mes) < mesDe(data2) && x.fato !== 3);
+      const fora = antes.length ? ` Antes disso, as fichas trazem: ${antes.map((x) => `${x.codigo} de R$ ${reais(x.valor)} em ${mm(x.ano, x.mes)}`).join("; ")}.` : "";
+      alertas.push({ codigo: "SEM_AUXILIO_ANTERIOR", descricao: `Nenhum auxílio-fardamento nas fichas nos 12 meses antes de ${br(data2)}: confira por que o auxílio ${fatoCobrado} não foi pago à época (a tese é a restrição de 1 ano do art. 61) e se a ficha do ano anterior foi enviada.${fora}` });
     }
     if (data2 >= REVOGACAO_ART61) alertas.push({ codigo: "NAO_E_DEA", descricao: `Fato gerador a partir de ${br(REVOGACAO_ART61)} (revogação do art. 61): não é DEA desta tese; o pagamento é corrente.` });
   }
@@ -383,10 +388,21 @@ export function planoAuxFard(entrada: {
   else for (const p of pagamentos.filter((x) => x.ano === anoAtual && x.fato === 0)) {
     alertas.push({ codigo: "POSSIVEL_DUPLICIDADE", descricao: `${p.codigo} de R$ ${reais(p.valor)} em ${mm(p.ano, p.mes)} (ano corrente): pode ser o pagamento desta diferença pelo CPEx.` });
   }
-  // auxílio-fardamento pago depois do fato e não ligado a este pedido (fora do ano corrente, já visto acima): pode ser o
-  // próprio pagamento deste fato; os anteriores ao fato são de outros fatos geradores
+  // todos os meses de todas as fichas são analisados (07/12/2026, pedido do usuário), qualquer que seja a data do fato:
+  // pago depois do fato e não ligado (fora do ano corrente, já visto acima): pode ser o próprio pagamento deste fato
   for (const p of pagamentos.filter((x) => x.ano !== anoAtual && x.fato === 0 && (!data2 || k(x.ano, x.mes) >= mesDe(data2)))) {
     alertas.push({ codigo: "AUX_FARD_NAS_FICHAS", descricao: `${p.codigo} de R$ ${reais(p.valor)} em ${mm(p.ano, p.mes)} não foi ligado a este pedido: confira se não é o pagamento deste fato.` });
+  }
+  // pago antes do fato e não ligado: pode ser o 1º fato / auxílio anterior ou outro fato gerador (o operador decide)
+  for (const p of pagamentos.filter((x) => x.fato === 0 && data2 && k(x.ano, x.mes) < mesDe(data2))) {
+    alertas.push({ codigo: "AUX_FARD_ANTES_DO_FATO", descricao: `${p.codigo} de R$ ${reais(p.valor)} em ${mm(p.ano, p.mes)}, antes do fato (${br(data2!)}), não foi ligado a este pedido: confira se é o ${caso === "mesma_data" ? "pagamento de outro fato gerador" : "auxílio anterior (1º fato) ou de outro fato gerador"}.` });
+  }
+  // anos sem ficha entre a primeira ficha enviada e o ano corrente: esses meses não puderam ser analisados
+  const anosFichas = [...new Set(fichas.map((f) => f.ano))].sort((a, b) => a - b);
+  if (anosFichas.length) {
+    const faltam: number[] = [];
+    for (let a = anosFichas[0]!; a < anoAtual; a++) if (!anosFichas.includes(a) && a !== competencia?.ano) faltam.push(a);
+    if (faltam.length) alertas.push({ codigo: "FICHA_AUSENTE", descricao: `Faltam as fichas financeiras de ${faltam.join(", ")}: os pagamentos de auxílio-fardamento desses anos não foram analisados.` });
   }
   if (competencia && !fichas.some((f) => f.ano === competencia.ano)) alertas.push({ codigo: "FICHA_AUSENTE", descricao: `Falta a ficha financeira de ${competencia.ano} (ano do 2º fato).` });
 
@@ -432,7 +448,7 @@ export function planoAuxFard(entrada: {
 
   return {
     caso, pagamentos, multiplicador1, multiplicador2, soldo1, soldo2, devido, recebido, diferenca, competencia, rubrica, prescricao,
-    devidos, recebidos, notas, alertas, pendencias, textos: { explicacao, documentos },
+    devidos, recebidos, notas, alertas, pendencias, textos: { explicacao, documentos }, anosAnalisados: anosFichas,
   };
 }
 
