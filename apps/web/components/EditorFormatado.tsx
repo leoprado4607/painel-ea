@@ -47,7 +47,7 @@ export function EditorFormatado({ nome, idBase = nome, rotulo, rotuloOculto, fer
   umaLinha?: boolean;
   /** botões à direita da caixa (ex.: "+" e "−" dos documentos que materializam o direito) */
   aoLado?: ReactNode;
-  /** opções para preencher a caixa (marcação): aparecem ao clicar nela e são filtradas pelo que for digitado */
+  /** opções para preencher a caixa (marcação): aparecem todas ao clicar nela e são filtradas pelo que for digitado */
   sugestoes?: string[];
   /** avisa a cada mudança do texto (marcação), para quem usa o editor fora de um formulário */
   aoMudar?: (marcacao: string) => void;
@@ -64,11 +64,13 @@ export function EditorFormatado({ nome, idBase = nome, rotulo, rotuloOculto, fer
   }, [marcacao]);
   const total = textoSemFormatacao(marcacao).length;
   const [listaAberta, setListaAberta] = useState(false);
+  // ao abrir a caixa (já preenchida ou não) aparecem todas as opções; só ao digitar elas são filtradas
+  const [digitou, setDigitou] = useState(false);
   const [ativa, setAtiva] = useState(-1);
   const digitado = textoSemFormatacao(marcacao).trim().toLocaleLowerCase("pt-BR");
   const opcoes = bloqueado ? [] : sugestoes.filter((s) => {
     const texto = textoSemFormatacao(s).trim().toLocaleLowerCase("pt-BR");
-    return texto.length <= limite && texto !== digitado && texto.includes(digitado);
+    return texto.length <= limite && texto !== digitado && (!digitou || texto.includes(digitado));
   });
   const mostrarLista = listaAberta && opcoes.length > 0;
 
@@ -151,10 +153,10 @@ export function EditorFormatado({ nome, idBase = nome, rotulo, rotuloOculto, fer
           className={`entrada ${umaLinha ? "overflow-x-auto whitespace-nowrap [scrollbar-width:none]" : "min-h-24 whitespace-pre-wrap"} leading-snug ${justificado ? "text-justify" : ""} [font-family:Helvetica,Arial,sans-serif] empty:before:text-suave empty:before:content-[attr(data-placeholder)] ${erro ? "entrada-erro" : ""}`}
           aria-autocomplete={sugestoes.length ? "list" : undefined} aria-controls={mostrarLista ? `${idBase}-opcoes` : undefined}
           aria-activedescendant={mostrarLista && ativa >= 0 ? `${idBase}-opcao-${ativa}` : undefined}
-          onInput={() => { atualizar(); setListaAberta(true); setAtiva(-1); }}
-          onFocus={() => setListaAberta(true)}
+          onInput={() => { atualizar(); setDigitou(true); setListaAberta(true); setAtiva(-1); }}
+          onFocus={() => { setDigitou(false); setListaAberta(true); }}
           onClick={() => setListaAberta(true)}
-          onBlur={() => { setListaAberta(false); setAtiva(-1); }}
+          onBlur={() => { setListaAberta(false); setDigitou(false); setAtiva(-1); }}
           onKeyDown={(e) => { teclaDaLista(e); if (umaLinha && e.key === "Enter") e.preventDefault(); }}
           // colar só o texto, sem a formatação de outro programa, e só o que couber no limite (descontado o que está selecionado)
           onPaste={(e) => {

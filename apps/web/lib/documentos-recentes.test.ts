@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ultimosDocumentos } from "./documentos-recentes";
+import { ultimosDocumentos, ultimosReconhecimentos } from "./documentos-recentes";
 
 describe("últimos documentos do operador", () => {
   it("do mais recente para o mais antigo, sem repetir e no máximo 6", () => {
@@ -8,5 +8,23 @@ describe("últimos documentos do operador", () => {
   });
   it("sem documentos anteriores, nenhuma opção", () => {
     expect(ultimosDocumentos([null, ""])).toEqual([]);
+  });
+});
+
+describe("últimos BI de reconhecimento de dívida (07/12/2026)", () => {
+  it("o último documento de cada cálculo, sem repetir e no máximo 5", () => {
+    const diex = "DIEx nº 995";
+    expect(ultimosReconhecimentos([
+      `${diex}
+BI 157 - promoção
+BI 162 - Reconhecimento de dívida`, "BI 1", `${diex}
+<b>bi 162 - reconhecimento de dívida</b>`,
+      `${diex}
+BI 170`, `${diex}
+BI 171`, `${diex}
+BI 172`, `${diex}
+BI 173`, `${diex}
+BI 174`,
+    ])).toEqual(["BI 162 - Reconhecimento de dívida", "BI 170", "BI 171", "BI 172", "BI 173"]);
   });
 });

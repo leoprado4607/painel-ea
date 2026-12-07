@@ -42,6 +42,8 @@ describe("Auxílio-fardamento automático", () => {
     expect(codigos(p)).not.toContain("CONFERENCIA_DIFERENCA");
     expect(p.textos.documentos).toEqual([DOCUMENTO_DIREITO]);
     expect(p.textos.explicacao).toContain("foi promovido em 25 DEZ 21 ao posto de Segundo-Tenente");
+    // pago só a diferença: modelo dos processos pagos
+    expect(p.textos.explicacao).toContain("só recebeu a diferença do auxílio-fardamento, pois já havia recebido outro em um intervalo de 1 ano, ocasionando dois fatos geradores.");
     expect(p.diferenca!).toBeLessThan(tetoArt19(hoje)!);
   });
 
@@ -133,10 +135,10 @@ describe("Auxílio-fardamento automático", () => {
     // gravado com o caso antigo "somente promoção": mesmo resultado
     const antigo = planoAuxFard({ fichas, hoje, dataRequerimento: "2026-09-01", dados: { caso: "promocao", fato2: { data: "2021-12-25", categoria: "2-sgt" }, ato2: "BI 239" } });
     expect(antigo).toEqual(p);
-    // com a data do 1º fato, é o art. 61 dos processos pagos: o BI da promoção não entra como documento
+    // um 1º fato gravado antes de 07/12/2026 é ignorado no art. 61: mesmo resultado
     const comPrimeiro = planoAuxFard({ fichas, hoje, dataRequerimento: "2026-09-01",
       dados: { fato1: { tipo: "promocao", data: "2021-03-10", categoria: "3-sgt" }, fato2: { tipo: "promocao", data: "2021-12-25", categoria: "2-sgt" }, ato2: "BI 239" } });
-    expect(comPrimeiro.textos.documentos).toEqual([DOCUMENTO_DIREITO]);
+    expect(comPrimeiro).toEqual(p);
   });
 
   it("art. 61 sem 1º fato (3 anos): recebido em parte, sem auxílio anterior e pago depois sem ligação", () => {

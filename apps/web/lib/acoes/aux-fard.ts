@@ -24,7 +24,8 @@ function limpar(d: DadosAuxFard): DadosAuxFard {
     .filter(([k, v]) => /^\d{4}-\d{1,2}-[A-Z0-9]+$/.test(k) && (v === 0 || v === 1 || v === 2 || v === 3)));
   return {
     caso: casoAuxFard(d.caso),
-    fato1: fato(d.fato1), fato2: fato(d.fato2),
+    // o 1º fato só vale no caso de mesma data (posto do triênio); no art. 61 não é informado (07/12/2026)
+    fato1: casoAuxFard(d.caso) === "mesma_data" ? fato(d.fato1) : {}, fato2: fato(d.fato2),
     ato2: typeof d.ato2 === "string" ? d.ato2.trim().slice(0, 100) : "",
     ultimaPromocao: data(d.ultimaPromocao),
     vinculos,

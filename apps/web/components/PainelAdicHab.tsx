@@ -192,7 +192,7 @@ export function PainelAdicHab({ processoId, dados, plano, entrada, inicio, fim, 
         </div>
 
         {(sugeridos.explicacao || sugeridos.documentos.length > 0 || textosEditados) && (
-          <QuadroTextosVerso sugeridos={sugeridos} editados={textosEditados} aoEditar={setTextosEditados}
+          <QuadroTextosVerso processoId={processoId} sugeridos={sugeridos} editados={textosEditados} aoEditar={setTextosEditados}
             usar={usarTextos} aoUsar={setUsarTextos} bloqueado={bloqueado} />
         )}
       </fieldset>

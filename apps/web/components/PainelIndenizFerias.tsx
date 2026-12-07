@@ -56,7 +56,7 @@ export function PainelIndenizFerias({ processoId, dados, plano, entrada, bloquea
 
       {(sugeridos.explicacao || sugeridos.documentos.length > 0 || textosEditados) && (
         <fieldset disabled={bloqueado}>
-          <QuadroTextosVerso sugeridos={sugeridos} editados={textosEditados} aoEditar={setTextosEditados}
+          <QuadroTextosVerso processoId={processoId} sugeridos={sugeridos} editados={textosEditados} aoEditar={setTextosEditados}
             usar={usarTextos} aoUsar={setUsarTextos} bloqueado={bloqueado} />
         </fieldset>
       )}

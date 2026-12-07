@@ -133,7 +133,7 @@ export function PainelGratMensal({ processoId, especie, dados, plano, entrada, i
         </div>
 
         {(sugeridos.explicacao || sugeridos.documentos.length > 0 || textosEditados) && (
-          <QuadroTextosVerso sugeridos={sugeridos} editados={textosEditados} aoEditar={setTextosEditados}
+          <QuadroTextosVerso processoId={processoId} sugeridos={sugeridos} editados={textosEditados} aoEditar={setTextosEditados}
             usar={usarTextos} aoUsar={setUsarTextos} bloqueado={bloqueado} />
         )}
       </fieldset>

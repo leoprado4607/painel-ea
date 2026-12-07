@@ -11,7 +11,7 @@
  * - mesma_data: triênio e promoção na mesma data, e só um (ou a diferença) foi pago.
  *   Devido = triênio × soldo do posto em que completou os 3 anos + promoção × soldo do novo posto.
  * - art61: o 2º fato ocorreu em menos de 1 ano de outro auxílio e não foi pago ou foi pago só pela diferença.
- *   Devido = multiplicador do 2º fato × soldo do posto na data do 2º fato. O 1º fato é opcional: sem a data dele, o
+ *   Devido = multiplicador do 2º fato × soldo do posto na data do 2º fato. O 1º fato não é informado (07/12/2026): o
  *   auxílio anterior é procurado nas fichas nos 12 meses antes do 2º fato (o antigo "somente promoção / somente 3 anos").
  *   Processos gravados com os casos antigos são lidos como art. 61 sem 1º fato (normalizarAuxFard).
  * Em todos, o auxílio-fardamento já recebido é procurado nas fichas e ligado pela data: o pago no mês do fato ou nos
@@ -225,10 +225,11 @@ export function planoAuxFard(entrada: {
   const { fichas, hoje } = entrada;
   const dados = normalizarAuxFard(entrada.dados);
   const caso = casoAuxFard(dados.caso);
-  const f1: FatoGerador = dados.fato1 ?? {};
+  // o 1º fato só existe no caso de mesma data (o posto do triênio); no art. 61 ele não é informado (07/12/2026): o auxílio
+  // anterior vem das fichas, 12 meses antes do fato. Um 1º fato gravado antes disso é ignorado.
+  const f1: FatoGerador = caso === "mesma_data" ? dados.fato1 ?? {} : {};
   const f2: FatoGerador = { ...dados.fato2, data: dataDoFato(dados) };
-  // art. 61 sem a data do 1º fato (o antigo "somente promoção / somente 3 anos"): o auxílio anterior vem das fichas
-  const unico = caso === "art61" && !dataValida(f1.data);
+  const unico = caso === "art61";
   const alertas: Alerta[] = [];
   const pendencias: string[] = [];
   const soldoFicha = linhas(fichas, CODIGOS_SOLDO);
@@ -249,7 +250,7 @@ export function planoAuxFard(entrada: {
     : `Informe o BI do ato ${unico ? fatoCobrado : "do 2º fato gerador (promoção, nomeação, matrícula ou triênio)"}.` });
   // no caso de mesma data, o triênio e a promoção são na mesma data (a do 2º fato)
   const data2 = dataValida(f2.data) ? f2.data : null;
-  const dataInformada1 = caso === "mesma_data" ? data2 : caso === "art61" && dataValida(f1.data) ? f1.data : null;
+  const dataInformada1 = caso === "mesma_data" ? data2 : null;
 
   // auxílio-fardamento já recebido, nas fichas, e a qual fato cada pagamento se liga (o operador confirma; sem resposta, a sugestão)
   const brutos = linhas(fichas, CODIGOS_AUX_FARD);
@@ -260,13 +261,11 @@ export function planoAuxFard(entrada: {
   let mesRecebido: number | undefined, mesAnterior: number | undefined;
   if (data2) {
     // pela data: o pago no mês do fato ou nos 12 seguintes é o recebido por ele (o soldo novo e o auxílio podem sair depois);
-    // o anterior: no art. 61, o 1º pago a partir do 1º fato; nos demais, o último pago nos 12 meses antes do fato
+    // o anterior (art. 61): o último pago nos 12 meses antes do fato
     const m2 = mesDe(data2);
     mesRecebido = meses.find((m) => m >= m2 && m <= m2 + 12);
-    if (caso === "art61" && dataInformada1) mesAnterior = meses.find((m) => m >= mesDe(dataInformada1) && m < m2);
-    else if (unico) mesAnterior = [...meses].reverse().find((m) => m < m2 && m >= m2 - 12);
-  } else if (caso === "art61" && !unico) [mesAnterior, mesRecebido] = meses;
-  else mesRecebido = meses[0];
+    if (unico) mesAnterior = [...meses].reverse().find((m) => m < m2 && m >= m2 - 12);
+  } else mesRecebido = meses[0];
   const pagamentos: Pagamento[] = brutos.map((p) => {
     const chave = `${p.ano}-${p.mes}-${p.codigo}`;
     const m = k(p.ano, p.mes);
@@ -287,7 +286,7 @@ export function planoAuxFard(entrada: {
   let multiplicador1: number | null = caso === "mesma_data" ? 1 : multiplicadorDoTipo(f1);
   let soldo1: number | null = null;
   if (caso === "art61" && pagos1.length) {
-    const p = pagos1[0]!;
+    const p = pagos1.at(-1)!;
     // soldo cheio: no mês da incorporação ou do fato, a NR0001 pode ser proporcional (Laurence: praça em 12 JUL 21);
     // vale o maior entre o mês do pagamento e os 2 seguintes
     const meses3 = [0, 1, 2].map((d) => soldoNoMes(p.ano + Math.floor((p.mes - 1 + d) / 12), ((p.mes - 1 + d) % 12) + 1)).filter((v): v is number => v !== null);
@@ -326,33 +325,22 @@ export function planoAuxFard(entrada: {
   if (diferenca !== null && diferenca <= 0) alertas.push({ codigo: "SEM_DIFERENCA", descricao: `O recebido ${unico ? "por este fato" : "pelo 2º fato"} (R$ ${reais(recebido)}) cobre o devido (R$ ${reais(devido!)}): não há diferença.` });
 
   // enquadramento
-  if (caso === "art61" && !unico) {
-    if (data2 && (pagos1.length || data1)) {
-      // 1 ano contado do 1º recebimento (Parecer 645, item 8): pelo mês do pagamento na ficha; sem ele, pela data do 1º fato
-      const inicio = pagos1.length ? `${pagos1[0]!.ano}-${String(pagos1[0]!.mes).padStart(2, "0")}-01` : data1!;
-      const dias = diasEntre(inicio, data2);
-      if (dias >= 365 + 31) alertas.push({ codigo: "FORA_DA_TESE", descricao: `O 2º fato (${br(data2)}) é mais de 1 ano depois do 1º recebimento (${pagos1.length ? mm(pagos1[0]!.ano, pagos1[0]!.mes) : br(data1!)}): o art. 61 não se aplicava.` });
-      else if (dias >= 365 - 31) pendencias.push(`O 2º fato (${br(data2)}) está perto de 1 ano do 1º recebimento (${pagos1.length ? mm(pagos1[0]!.ano, pagos1[0]!.mes) : br(data1!)}): confira o dia exato do pagamento.`);
-      if (dias < 0) alertas.push({ codigo: "FORA_DA_TESE", descricao: "O 2º fato é anterior ao 1º recebimento: confira a ligação dos pagamentos." });
-    }
-    // valor pago pelo 2º fato = auxílio do 2º − auxílio do 1º
-    if (devido !== null && recebido > 0 && pagos1.length && Math.abs(recebido - centavos(devido - valorPago1)) > 0.01) {
-      alertas.push({ codigo: "FORA_DA_TESE", descricao: `O pago pelo 2º fato (R$ ${reais(recebido)}) não é a diferença entre os auxílios (R$ ${reais(devido)} − R$ ${reais(valorPago1)} = R$ ${reais(centavos(devido - valorPago1))}).` });
-    }
-    if (diferenca !== null && recebido > 0 && multiplicador1 !== null && multiplicador1 === multiplicador2 && pagos1.length && Math.abs(diferenca - valorPago1) > 0.01) {
-      alertas.push({ codigo: "CONFERENCIA_DIFERENCA", descricao: `Com o mesmo multiplicador nos dois fatos, a diferença (R$ ${reais(diferenca)}) deveria ser igual ao 1º auxílio (R$ ${reais(valorPago1)}).` });
-    }
-    if ((data2 && data2 >= REVOGACAO_ART61) || (data1 && data1 >= REVOGACAO_ART61)) {
-      alertas.push({ codigo: "NAO_E_DEA", descricao: `Fato gerador a partir de ${br(REVOGACAO_ART61)} (revogação do art. 61): não é DEA desta tese; o pagamento é corrente.` });
-    }
-  }
   if (unico && data2) {
     // a tese: não pago (ou pago em parte) por já ter recebido outro auxílio em menos de 1 ano (art. 61, revogado)
     const anterior = pagos1.at(-1);
     if (anterior) {
       const dias = diasEntre(`${anterior.ano}-${String(anterior.mes).padStart(2, "0")}-01`, data2);
+      // 1 ano contado do recebimento anterior (Parecer 645, item 8), pelo mês do pagamento na ficha
       if (dias >= 365 + 31) alertas.push({ codigo: "FORA_DA_TESE", descricao: `O auxílio anterior (${mm(anterior.ano, anterior.mes)}) é de mais de 1 ano antes de ${br(data2)}: a restrição do art. 61 não se aplicava.` });
-      else if (dias < 0) alertas.push({ codigo: "FORA_DA_TESE", descricao: "O auxílio anterior é posterior ao fato: confira a ligação dos pagamentos." });
+      else if (dias >= 365 - 31) pendencias.push(`O fato (${br(data2)}) está perto de 1 ano do auxílio anterior (${mm(anterior.ano, anterior.mes)}): confira o dia exato do pagamento.`);
+      if (dias < 0) alertas.push({ codigo: "FORA_DA_TESE", descricao: "O auxílio anterior é posterior ao fato: confira a ligação dos pagamentos." });
+      // pago só pela diferença: o recebido pelo fato deve ser o auxílio dele menos o anterior
+      if (devido !== null && recebido > 0 && Math.abs(recebido - centavos(devido - valorPago1)) > 0.01) {
+        alertas.push({ codigo: "FORA_DA_TESE", descricao: `O pago pelo 2º fato (R$ ${reais(recebido)}) não é a diferença entre os auxílios (R$ ${reais(devido)} − R$ ${reais(valorPago1)} = R$ ${reais(centavos(devido - valorPago1))}).` });
+      }
+      if (diferenca !== null && recebido > 0 && multiplicador1 !== null && multiplicador1 === multiplicador2 && Math.abs(diferenca - valorPago1) > 0.01) {
+        alertas.push({ codigo: "CONFERENCIA_DIFERENCA", descricao: `Com o mesmo multiplicador nos dois fatos, a diferença (R$ ${reais(diferenca)}) deveria ser igual ao auxílio anterior (R$ ${reais(valorPago1)}).` });
+      }
     } else {
       // os pagos antes do fato, mas fora dos 12 meses, também são citados (todos os meses das fichas são analisados)
       const antes = pagamentos.filter((x) => k(x.ano, x.mes) < mesDe(data2) && x.fato !== 3);
@@ -430,18 +418,16 @@ export function planoAuxFard(entrada: {
     const posto = novo ? ` ${AO_POSTO(f2.categoria!)} ${novo}` : "";
     const naEpoca = recebido > 0 ? "só recebeu a diferença do auxílio-fardamento" : `não recebeu o auxílio-fardamento ${fatoCobrado}`;
     const cat2 = categoriaSoldo(f2.categoria);
-    explicacao = unico && f2.tipo === "promocao"
-      ? `O militar foi promovido em ${dataCurta(data2)}${posto}; na época, ${naEpoca}, pois já havia recebido outro em um intervalo de 1 ano. Com a edição do novo decreto, tal restrição foi expressamente suprimida, passando-se a admitir o pagamento integral do auxílio.`
-      : unico && f2.tipo && f2.tipo !== "trienio"
-      ? `O militar ${FOI[f2.tipo]} em ${dataCurta(data2)}; na época, ${naEpoca}, pois já havia recebido outro em um intervalo de 1 ano. Com a edição do novo decreto, tal restrição foi expressamente suprimida, passando-se a admitir o pagamento integral do auxílio.`
-      : unico
-      ? `O militar completou 3 anos ${cat2 ? `${NA_GRADUACAO(f2.categoria!)} ${cat2.nome}` : "no mesmo posto ou graduação"} em ${dataCurta(data2)}; na época, ${naEpoca}, pois já havia recebido outro em um intervalo de 1 ano. Com a edição do novo decreto, tal restrição foi expressamente suprimida, passando-se a admitir o pagamento integral do auxílio.`
-      : caso === "mesma_data"
+    // art. 61, no modelo dos processos pagos: pago só a diferença → "ocasionando dois fatos geradores"; não pago → "não recebeu"
+    const sujeito = f2.tipo === "promocao" || !f2.tipo ? `foi promovido em ${dataCurta(data2)}${posto}`
+      : f2.tipo === "trienio" ? `completou 3 anos ${cat2 ? `${NA_GRADUACAO(f2.categoria!)} ${cat2.nome}` : "no mesmo posto ou graduação"} em ${dataCurta(data2)}`
+      : `${FOI[f2.tipo]} em ${dataCurta(data2)}`;
+    explicacao = caso === "mesma_data"
       ? `O militar completou 3 anos ${!categoriaSoldo(f1.categoria) ? "no mesmo posto ou graduação" : OFICIAIS.has(f1.categoria!) ? "no mesmo posto" : "na mesma graduação"} em ${dataCurta(data2)} e foi promovido na mesma data${posto}; na época, só recebeu o auxílio-fardamento da promoção, pois já havia recebido outro em um intervalo de 1 ano, ocasionando dois fatos geradores. Com a edição do novo decreto, tal restrição foi expressamente suprimida, passando-se a admitir o pagamento integral do auxílio.`
-      : `O militar ${f2.tipo === "promocao" || !f2.tipo ? "foi promovido" : FOI[f2.tipo]} em ${dataCurta(data2)}${f2.tipo === "promocao" || !f2.tipo ? posto : ""}; na época, só recebeu a diferença do auxílio-fardamento, pois já havia recebido outro em um intervalo de 1 ano, ocasionando dois fatos geradores. Com a edição do novo decreto, tal restrição foi expressamente suprimida, passando-se a admitir o pagamento integral do auxílio.`;
+      : `O militar ${sujeito}; na época, ${naEpoca}, pois já havia recebido outro em um intervalo de 1 ano${recebido > 0 ? ", ocasionando dois fatos geradores" : ""}. Com a edição do novo decreto, tal restrição foi expressamente suprimida, passando-se a admitir o pagamento integral do auxílio.`;
   }
   // documento que materializou o direito: o dos processos pagos e o documento de averbação
-  // promoção sem 1º fato informado (o antigo "somente promoção"): o documento do ato da promoção (nº e data) entra como 2º documento
+  // promoção no art. 61 (decisão de 26/11/2026 para "somente promoção"): o documento do ato da promoção (nº e data) entra como 2º documento
   const atoPromocao = unico && f2.tipo === "promocao" ? dados.ato2?.trim().slice(0, 100) : "";
   const averbacao = entrada.averbacao?.trim().slice(0, 100);
   const documentos = [DOCUMENTO_DIREITO, ...(atoPromocao ? [atoPromocao] : []), ...(averbacao && averbacao !== atoPromocao ? [averbacao] : [])];

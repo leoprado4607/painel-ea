@@ -36,8 +36,6 @@ export function PainelAuxFard({ processoId, dados, plano, entrada, bloqueado }: 
   const [salvando, iniciar] = useTransition();
   const caso = casoAuxFard(d.caso);
   const mesmaData = caso === "mesma_data";
-  // sem a data do 1º fato, o auxílio anterior é procurado nas fichas (12 meses antes do fato)
-  const unico = !mesmaData && !d.fato1?.data;
   const mudarFato = (n: "fato1" | "fato2", campo: Partial<FatoGerador>) => setD((x) => ({ ...x, [n]: { ...x[n], ...campo } }));
   const mudarCaso = (c: CasoAuxFard) => setD((x) => ({ ...x, caso: c }));
   // 2º fato "3 anos": a data pode vir da última promoção do requerimento (+ 3 anos)
@@ -103,8 +101,8 @@ export function PainelAuxFard({ processoId, dados, plano, entrada, bloqueado }: 
         <h2 id="aux-fard-titulo" className="text-lg font-semibold">Auxílio-fardamento: cálculo automático da diferença</h2>
         <p className="ajuda mt-1">
           Devido integral pelo soldo da tabela (MP 2.215-10/2001, Tabela II do Anexo IV) menos o já recebido pelo fato cobrado, no mês do fato
-          (competência), corrigido como as demais espécies (IPCA até ago/2025 e IPCA-E depois). Escolha o caso, informe o fato cobrado (e, se
-          houver, o 1º fato) e confira a ligação dos auxílios encontrados nas fichas.
+          (competência), corrigido como as demais espécies (IPCA até ago/2025 e IPCA-E depois). Escolha o caso, informe o fato cobrado e
+          confira a ligação dos auxílios encontrados nas fichas.
         </p>
       </div>
 
@@ -115,7 +113,7 @@ export function PainelAuxFard({ processoId, dados, plano, entrada, bloqueado }: 
           {linha("Auxílio já recebido nas fichas", plano.pagamentos.length
             ? `${R(plano.pagamentos.reduce((s, p) => s + p.valor, 0))} (${plano.pagamentos.length} ${plano.pagamentos.length === 1 ? "pagamento" : "pagamentos"})`
             : "nenhum")}
-          {plano.caso === "art61" && linha("1º auxílio (multiplicador pelo valor pago)", plano.multiplicador1 !== null ? `${plano.multiplicador1.toLocaleString("pt-BR")} soldo` : "—")}
+          {plano.caso === "art61" && linha("Auxílio anterior (multiplicador pelo valor pago)", plano.multiplicador1 !== null ? `${plano.multiplicador1.toLocaleString("pt-BR")} soldo` : "—")}
           {plano.caso === "mesma_data" && linha("Triênio (1 soldo do posto anterior)", R(plano.soldo1))}
           {linha(plano.caso === "mesma_data" ? "Promoção (soldo do novo posto)" : "Soldo do 2º fato", R(plano.soldo2))}
           {linha("Multiplicador do 2º fato", plano.multiplicador2 !== null ? `${plano.multiplicador2.toLocaleString("pt-BR")} soldo` : "—")}
@@ -150,7 +148,7 @@ export function PainelAuxFard({ processoId, dados, plano, entrada, bloqueado }: 
         ) : (
           <>
             <div>
-              <h3 className="rotulo-secao">2º fato gerador (o cobrado)</h3>
+              <h3 className="rotulo-secao">Fato gerador cobrado</h3>
               <div className="grid gap-3 sm:grid-cols-4">
                 {seletorTipo("af-tipo2", "fato2")}
                 {trienio2 ? (
@@ -178,20 +176,8 @@ export function PainelAuxFard({ processoId, dados, plano, entrada, bloqueado }: 
                 {seletorMultiplicador("af-mult2", "fato2")}
               </div>
               {trienio2 && <p className="ajuda">Os 3 anos contam da última promoção informada no requerimento; sem ela, informe a data em que completou os 3 anos.</p>}
-              <p className="ajuda">CFO/QC e CFO/Sau: matrícula como 1º Ten R/2 e nomeação como 1º Ten; CFO/CM: Aspirante R/2 e 2º Ten (1,5 soldo cada).</p>
-            </div>
-            <div>
-              <h3 className="rotulo-secao">1º fato gerador (opcional)</h3>
-              <div className="grid gap-3 sm:grid-cols-4">
-                {seletorTipo("af-tipo1", "fato1")}
-                <div>
-                  <label htmlFor="af-data1" className="rotulo">Data</label>
-                  <input id="af-data1" type="date" className="entrada" value={d.fato1?.data ?? ""} onChange={(e) => mudarFato("fato1", { data: e.target.value })} />
-                </div>
-                {seletorPosto("af-cat1", "Posto/graduação", "fato1")}
-                {seletorMultiplicador("af-mult1", "fato1")}
-              </div>
-              <p className="ajuda">Sem a data do 1º fato, o auxílio anterior é procurado nas fichas, nos 12 meses antes do 2º fato.</p>
+              <p className="ajuda">CFO/QC e CFO/Sau: matrícula como 1º Ten R/2 e nomeação como 1º Ten; CFO/CM: Aspirante R/2 e 2º Ten (1,5 soldo cada).
+                O auxílio anterior é procurado nas fichas, nos 12 meses antes do fato.</p>
             </div>
           </>
         )}
@@ -218,8 +204,8 @@ export function PainelAuxFard({ processoId, dados, plano, entrada, bloqueado }: 
                   <select id={`af-${p.chave}`} className="entrada w-auto py-1" value={vinculos[p.chave] ?? 0}
                     onChange={(e) => setVinculos((v) => ({ ...v, [p.chave]: Number(e.target.value) as VinculoPagamento }))}>
                     <option value={0}>Não é deste pedido</option>
-                    {!mesmaData && <option value={1}>{unico ? "Auxílio anterior (menos de 1 ano)" : "1º fato"}</option>}
-                    <option value={2}>{mesmaData ? "Recebido por este fato" : "2º fato (recebido)"}</option>
+                    {!mesmaData && <option value={1}>Auxílio anterior (menos de 1 ano)</option>}
+                    <option value={2}>Recebido por este fato</option>
                     <option value={3}>Recebido posterior (outro fato)</option>
                   </select>
                 </li>
@@ -229,7 +215,7 @@ export function PainelAuxFard({ processoId, dados, plano, entrada, bloqueado }: 
         </div>
 
         {(sugeridos.explicacao || sugeridos.documentos.length > 0 || textosEditados) && (
-          <QuadroTextosVerso sugeridos={sugeridos} editados={textosEditados} aoEditar={setTextosEditados}
+          <QuadroTextosVerso processoId={processoId} sugeridos={sugeridos} editados={textosEditados} aoEditar={setTextosEditados}
             usar={usarTextos} aoUsar={setUsarTextos} bloqueado={bloqueado} />
         )}
       </fieldset>

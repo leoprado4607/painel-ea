@@ -189,7 +189,7 @@ export function PainelAdicFerias({ processoId, dados, plano, entrada, bloqueado 
         </>)}
 
         {(sugeridos.explicacao || sugeridos.documentos.length > 0 || textosEditados) && (
-          <QuadroTextosVerso sugeridos={sugeridos} editados={textosEditados} aoEditar={setTextosEditados}
+          <QuadroTextosVerso processoId={processoId} sugeridos={sugeridos} editados={textosEditados} aoEditar={setTextosEditados}
             usar={usarTextos} aoUsar={setUsarTextos} bloqueado={bloqueado} />
         )}
       </fieldset>

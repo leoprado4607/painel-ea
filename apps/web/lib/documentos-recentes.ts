@@ -26,6 +26,29 @@ export function ultimosDocumentos(amparos: (string | null | undefined)[], limite
   return lista;
 }
 
+export const QTDE_RECONHECIMENTOS = 5;
+
+/**
+ * Últimos BI de reconhecimento de dívida (07/12/2026): nos cálculos, o último documento que materializa o direito é
+ * sempre o BI de reconhecimento da dívida. Vale o último de cada amparo com mais de um documento; repetidos, uma vez só.
+ * @param amparos complementos.amparo de cada processo, do mais recente para o mais antigo.
+ */
+export function ultimosReconhecimentos(amparos: (string | null | undefined)[], limite = QTDE_RECONHECIMENTOS): string[] {
+  const vistos = new Set<string>();
+  const lista: string[] = [];
+  for (const amparo of amparos) {
+    const docs = documentosDoAmparo(amparo).filter((d) => d.trim());
+    if (docs.length < 2) continue;
+    const doc = docs.at(-1)!;
+    const k = chave(doc);
+    if (!k || vistos.has(k)) continue;
+    vistos.add(k);
+    lista.push(doc);
+    if (lista.length === limite) break;
+  }
+  return lista;
+}
+
 /** Documentos dos cálculos iniciados pelo operador, sem os do processo aberto. Se a consulta falhar, o campo só fica sem opções. */
 export async function documentosRecentesDoOperador(supabase: Supabase, usuarioId: string, processoAberto?: string): Promise<string[]> {
   const { data, error } = await supabase.from("processo").select("id, amparo:complementos->>amparo")
@@ -33,4 +56,13 @@ export async function documentosRecentesDoOperador(supabase: Supabase, usuarioId
     .returns<{ id: string; amparo: string | null }[]>();
   if (error) return [];
   return ultimosDocumentos((data ?? []).filter((p) => p.id !== processoAberto).map((p) => p.amparo));
+}
+
+/** Últimos BI de reconhecimento de dívida dos cálculos do operador, sem o processo aberto. Se a consulta falhar, nenhum. */
+export async function reconhecimentosDoOperador(supabase: Supabase, usuarioId: string, processoAberto?: string): Promise<string[]> {
+  const { data, error } = await supabase.from("processo").select("id, amparo:complementos->>amparo")
+    .eq("criado_por", usuarioId).order("atualizado_em", { ascending: false }).limit(PROCESSOS_CONSULTADOS)
+    .returns<{ id: string; amparo: string | null }[]>();
+  if (error) return [];
+  return ultimosReconhecimentos((data ?? []).filter((p) => p.id !== processoAberto).map((p) => p.amparo));
 }
