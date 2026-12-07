@@ -162,9 +162,10 @@ export function FormularioProcesso({ processoId, valores = {}, bloqueado, oms = 
   const [estado, acao, enviando] = useActionState<EstadoForm | undefined, FormData>(salvarProcesso.bind(null, processoId), undefined);
   const c = estado?.campos ?? {};
   const [inicio, setInicio] = useState(valores.periodo_inicio ?? "");
-  const [fim, setFim] = useState(valores.periodo_fim ?? "");
+  const [fim, setFim] = useState((auxFardAutomatico(valores) ? valores.periodo_inicio : valores.periodo_fim) ?? "");
   const qtdeMeses = quantidadeMeses(inicio, fim);
   const ocultarVerso = auxFardAutomatico(valores);
+  const dataUnica = ocultarVerso;
   // complemento de salário mínimo: explicação automática (ano do requerimento e período da dívida); "Editar" a libera
   const [especie, setEspecie] = useState(valores.especie_divida ?? "");
   const [requerimento, setRequerimento] = useState(valores.data_requerimento ?? "");
@@ -228,10 +229,21 @@ export function FormularioProcesso({ processoId, valores = {}, bloqueado, oms = 
         <section className="cartao">
           <h2 className="mb-4 font-semibold">Dívida e processo</h2>
           <div className="grid gap-4 sm:grid-cols-[1fr_1fr_6.5rem_1.4fr]">
-            <Campo nome="periodo_inicio" rotulo="Início da dívida" tipo="date" valor={valores.periodo_inicio} obrigatorio erro={c.periodo_inicio}
-              onChange={(e) => setInicio(e.target.value)} />
-            <Campo nome="periodo_fim" rotulo="Fim da dívida" tipo="date" valor={valores.periodo_fim} obrigatorio erro={c.periodo ?? c.periodo_fim}
-              onChange={(e) => setFim(e.target.value)} />
+            {/* Auxílio-fardamento automático: devido numa data (a do fato), não num período; sempre 1 mês (07/12/2026) */}
+            {dataUnica ? (
+              <>
+                <Campo nome="periodo_inicio" rotulo="Data do fato gerador" tipo="date" valor={valores.periodo_inicio} obrigatorio erro={c.periodo ?? c.periodo_inicio}
+                  onChange={(e) => { setInicio(e.target.value); setFim(e.target.value); }} />
+                <p className="ajuda self-end pb-2">A mesma do quadro em “Lançar valor devido”.</p>
+              </>
+            ) : (
+              <>
+                <Campo nome="periodo_inicio" rotulo="Início da dívida" tipo="date" valor={valores.periodo_inicio} obrigatorio erro={c.periodo_inicio}
+                  onChange={(e) => setInicio(e.target.value)} />
+                <Campo nome="periodo_fim" rotulo="Fim da dívida" tipo="date" valor={valores.periodo_fim} obrigatorio erro={c.periodo ?? c.periodo_fim}
+                  onChange={(e) => setFim(e.target.value)} />
+              </>
+            )}
             {/* calculado: mês com pelo menos 1 dia no período conta inteiro; não é gravado */}
             <div>
               <label htmlFor="qtde_meses" className="rotulo">Qtde meses</label>

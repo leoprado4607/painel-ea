@@ -7,7 +7,7 @@ import { postoAbreviado } from "@/lib/postos";
 import { preencherReceitas } from "@/lib/receitas";
 import { sessao } from "@/lib/sessao";
 import { LIMITE_DOCUMENTO } from "@/lib/amparo";
-import { auxFardAutomatico } from "@/lib/aux-fard";
+import { auxFardAutomatico, dadosAuxFard, dataDoFato, normalizarAuxFard } from "@/lib/aux-fard";
 import { documentosComplSalMin, ESPECIE_COMPL_SAL_MIN, explicacaoComplSalMin } from "@/lib/compl-sal-min";
 import { ESPECIES_DIVIDA, OMS_VINCULACAO, SITUACOES } from "@/lib/tipos";
 import { BOLETINS_ADT, DOCUMENTOS_AVERBACAO, numeroBoletimValido, OMS_AVERBACAO } from "@/lib/averbacao";
@@ -45,11 +45,13 @@ export async function salvarProcesso(processoId: string | null, _: EstadoForm | 
     : null;
   const versoOculto = !!atualVerso && auxFardAutomatico(atualVerso);
   // todos os campos são obrigatórios (decisão de 21/10/2026); o Nr Adt e o BI/BAR do Adt, só quando o documento é "Adt"
-  for (const k of [...OBRIGATORIOS, ...(txt(f, "documento_averbacao") === "Adt" ? ["adt_numero", "adt_boletim"] : [])]) {
+  // Auxílio-fardamento automático: só a data do fato (o fim da dívida é a mesma data, 07/12/2026)
+  const obrigatorios = versoOculto ? OBRIGATORIOS.filter((k) => k !== "periodo_fim") : OBRIGATORIOS;
+  for (const k of [...obrigatorios, ...(txt(f, "documento_averbacao") === "Adt" ? ["adt_numero", "adt_boletim"] : [])]) {
     if (!txt(f, k)) campos[k] = "Preencha este campo.";
   }
   // quadros do verso: marcação limpa (só b/i/u), obrigatórios e com limite de caracteres do texto
-  const quadros: Record<string, string | boolean> = {};
+  const quadros: Record<string, unknown> = {};
   // complemento de salário mínimo: explicação automática (ano do requerimento e período), salvo se o operador a editou,
   // e o DIEx da base de cálculo fixo como 2º documento (lib/compl-sal-min)
   const complSalMin = txt(f, "especie_divida") === ESPECIE_COMPL_SAL_MIN;
@@ -99,8 +101,9 @@ export async function salvarProcesso(processoId: string | null, _: EstadoForm | 
   if (nrAdt && !/^\d{1,3}$/.test(nrAdt)) campos.adt_numero = "Até 3 dígitos.";
   const boletimAdt = documentoAverbacao === "Adt" ? txt(f, "adt_boletim") : null;
   if (boletimAdt && !(BOLETINS_ADT as readonly string[]).includes(boletimAdt)) campos.adt_boletim = "Escolha BI ou BAR.";
-  const ini = dataPeriodo(txt(f, "periodo_inicio")), fim = dataPeriodo(txt(f, "periodo_fim"));
-  if (!ini || !fim) campos.periodo = "Informe o início e o fim da dívida.";
+  const ini = dataPeriodo(txt(f, "periodo_inicio")), fim = versoOculto ? ini : dataPeriodo(txt(f, "periodo_fim"));
+  if (versoOculto && !ini) campos.periodo = "Informe a data do fato gerador.";
+  else if (!ini || !fim) campos.periodo = "Informe o início e o fim da dívida.";
   else if (fim < ini) campos.periodo = "O fim da dívida é anterior ao início.";
   if (Object.keys(campos).length) return { erro: "Corrija os campos destacados.", campos };
 
@@ -121,6 +124,11 @@ export async function salvarProcesso(processoId: string | null, _: EstadoForm | 
     const { data: atual } = await supabase.from("processo").select("militar_id, complementos").eq("id", processoId).single();
     if (!atual) return { erro: "Processo não encontrado." };
     const r1 = await supabase.from("militar").update(militar).eq("id", atual.militar_id);
+    // Auxílio-fardamento automático: a data do fato daqui é a do 2º fato no quadro de "Lançar valor devido"
+    if (versoOculto && ini) {
+      const af = normalizarAuxFard(dadosAuxFard(atual.complementos));
+      if (dataDoFato(af) !== ini) quadros.auxFard = { ...af, fato2: { ...af.fato2, data: ini }, ultimaPromocao: "" };
+    }
     const r2 = await supabase.from("processo").update({ ...processo, complementos: { ...(atual.complementos ?? {}), ...quadros } }).eq("id", processoId);
     if (r1.error || r2.error) return { erro: (r1.error ?? r2.error)!.message };
     // o período pode ter mudado: refaz as receitas vindas das fichas (sem tocar nos digitados)

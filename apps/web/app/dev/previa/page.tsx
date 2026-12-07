@@ -115,7 +115,7 @@ export default async function Previa({ searchParams }: { searchParams: Promise<{
             { ano: 2021, sistema: "sippes" as const, linhas: [{ codigo: "NR0001", descricao: "SOLDO", meses: meses({ 7: 7315, 12: 7315 }) }, { codigo: "NR0056", descricao: "AUXILIO FARDAMENTO 1 SOLDO", meses: meses({ 7: 7315 }) }] },
             { ano: 2022, sistema: "sippes" as const, linhas: [{ codigo: "NR0001", descricao: "SOLDO", meses: meses({ 1: 7490 }) }, { codigo: "NR0056", descricao: "AUXILIO FARDAMENTO 1 SOLDO", meses: meses({ 1: 175 }) }] },
           ];
-          // ?caso=promocao | trienio | mesma_data: os outros casos com as mesmas fichas
+          // ?caso=mesma_data: o outro caso com as mesmas fichas
           const dados: DadosAuxFard = { caso: casoAuxFard(caso), fato1: { tipo: "aspirante", data: "2021-07-12", categoria: "asp" }, fato2: { tipo: "promocao", data: "2021-12-25", categoria: "2-ten" } };
           const entrada = { fichas, dataRequerimento: "2026-09-28", periodoInicio: "2021-12-01", averbacao: "BI 210 - HGuJP, de 05/10/2026", hoje: "2026-11-24" };
           return <PainelAuxFard processoId="previa" dados={dados} bloqueado={false} entrada={entrada} plano={planoAuxFard({ ...entrada, dados })} />;

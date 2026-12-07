@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { auxFardAutomatico, dataDoFato, DOCUMENTO_DIREITO, tresAnosDepois, planoAuxFard, rubricasAuxFard, RUBRICA_AUX_FARD_1, tetoArt19 } from "./aux-fard";
+import { auxFardAutomatico, dataDoFato, DOCUMENTO_DIREITO, normalizarAuxFard, tresAnosDepois, planoAuxFard, rubricasAuxFard, RUBRICA_AUX_FARD_1, tetoArt19 } from "./aux-fard";
 import type { FichaLida } from "./receitas";
 
 const linha = (codigo: string, meses: Record<number, number>) =>
@@ -113,14 +113,14 @@ describe("Auxílio-fardamento automático", () => {
     expect(alan.textos.explicacao).toContain("O militar completou 3 anos na mesma graduação em 1º JUN 24 e foi promovido na mesma data à graduação de Primeiro-Sargento;");
   });
 
-  it("somente promoção: o auxílio anterior e o recebido são achados nas fichas pela data", () => {
+  it("art. 61 sem 1º fato (promoção): o auxílio anterior e o recebido são achados nas fichas pela data", () => {
     // auxílio anterior em mar/2021 (outro fato); promoção a 2º Sgt em 25 DEZ 21, não paga
     const fichas = [
       ficha(2020, linha("NR0056", { 2: 3000 })),
       ficha(2021, linha("NR0001", { 3: 3825, 12: 4770 }), linha("NR0056", { 3: 3825 })),
       ficha(2022, linha("NR0001", { 1: 4770 })),
     ];
-    const p = planoAuxFard({ fichas, hoje, dataRequerimento: "2026-09-01", dados: { caso: "promocao", fato2: { data: "2021-12-25", categoria: "2-sgt" }, ato2: "BI 239" } });
+    const p = planoAuxFard({ fichas, hoje, dataRequerimento: "2026-09-01", dados: { fato2: { tipo: "promocao", data: "2021-12-25", categoria: "2-sgt" }, ato2: "BI 239" } });
     expect(p.pagamentos.map((x) => [x.chave, x.fato])).toEqual([["2020-2-NR0056", 0], ["2021-3-NR0056", 1]]);
     expect([p.devido, p.recebido, p.diferenca]).toEqual([4770, 0, 4770]);
     expect(p.competencia).toEqual({ ano: 2021, mes: 12 });
@@ -130,15 +130,22 @@ describe("Auxílio-fardamento automático", () => {
     expect(p.textos.explicacao).toContain("foi promovido em 25 DEZ 21 à graduação de Segundo-Sargento; na época, não recebeu o auxílio-fardamento da promoção");
     expect(p.notas["2021-12"]).toContain("auxílio anterior: R$ 3.825,00 em 03/2021");
     expect(p.textos.documentos[1]).toBe("BI 239");
+    // gravado com o caso antigo "somente promoção": mesmo resultado
+    const antigo = planoAuxFard({ fichas, hoje, dataRequerimento: "2026-09-01", dados: { caso: "promocao", fato2: { data: "2021-12-25", categoria: "2-sgt" }, ato2: "BI 239" } });
+    expect(antigo).toEqual(p);
+    // com a data do 1º fato, é o art. 61 dos processos pagos: o BI da promoção não entra como documento
+    const comPrimeiro = planoAuxFard({ fichas, hoje, dataRequerimento: "2026-09-01",
+      dados: { fato1: { tipo: "promocao", data: "2021-03-10", categoria: "3-sgt" }, fato2: { tipo: "promocao", data: "2021-12-25", categoria: "2-sgt" }, ato2: "BI 239" } });
+    expect(comPrimeiro.textos.documentos).toEqual([DOCUMENTO_DIREITO]);
   });
 
-  it("somente 3 anos: recebido em parte, sem auxílio anterior e pago depois sem ligação", () => {
+  it("art. 61 sem 1º fato (3 anos): recebido em parte, sem auxílio anterior e pago depois sem ligação", () => {
     const fichas = [
       ficha(2022, linha("NR0056", { 1: 3825 })),
       ficha(2023, linha("NR0001", { 5: 4770 }), linha("NR0056", { 6: 1000 })),
       ficha(2025, linha("NR0056", { 2: 500 })),
     ];
-    const p = planoAuxFard({ fichas, hoje, dados: { caso: "trienio", fato2: { data: "2023-05-10", categoria: "2-sgt" } } });
+    const p = planoAuxFard({ fichas, hoje, dados: { fato2: { tipo: "trienio", data: "2023-05-10", categoria: "2-sgt" } } });
     expect(p.pagamentos.find((x) => x.chave === "2023-6-NR0056")!.fato).toBe(2);
     expect([p.devido, p.recebido, p.diferenca]).toEqual([4770, 1000, 3770]);
     // sem o BI da última promoção (o que ampara os 3 anos): alerta
@@ -147,25 +154,31 @@ describe("Auxílio-fardamento automático", () => {
     expect(codigos(p)).toEqual(expect.arrayContaining(["SEM_AUXILIO_ANTERIOR", "AUX_FARD_NAS_FICHAS"]));
     expect(p.textos.explicacao).toContain("completou 3 anos na graduação de Segundo-Sargento em 10 MAI 23; na época, só recebeu a diferença");
     // o operador liga jan/2022 como anterior: mais de 1 ano antes, fora da tese
-    const q = planoAuxFard({ fichas, hoje, dados: { caso: "trienio", fato2: { data: "2023-05-10", categoria: "2-sgt" }, vinculos: { "2022-1-NR0056": 1, "2023-6-NR0056": 2 } } });
+    const q = planoAuxFard({ fichas, hoje, dados: { fato2: { tipo: "trienio", data: "2023-05-10", categoria: "2-sgt" }, vinculos: { "2022-1-NR0056": 1, "2023-6-NR0056": 2 } } });
     expect(codigos(q)).toContain("FORA_DA_TESE");
     expect(codigos(q)).not.toContain("SEM_AUXILIO_ANTERIOR");
     // fev/2025 marcado como recebido posterior (outro fato): fora do cálculo e sem o alerta de auxílio não ligado
-    const r = planoAuxFard({ fichas, hoje, dados: { caso: "trienio", fato2: { data: "2023-05-10", categoria: "2-sgt" }, vinculos: { "2023-6-NR0056": 2, "2025-2-NR0056": 3 } } });
+    const r = planoAuxFard({ fichas, hoje, dados: { fato2: { tipo: "trienio", data: "2023-05-10", categoria: "2-sgt" }, vinculos: { "2023-6-NR0056": 2, "2025-2-NR0056": 3 } } });
     expect(r.recebido).toBe(1000);
     expect(codigos(r)).not.toContain("AUX_FARD_NAS_FICHAS");
     // marcado como posterior, mas anterior ao fato: alerta
-    const s = planoAuxFard({ fichas, hoje, dados: { caso: "trienio", fato2: { data: "2023-05-10", categoria: "2-sgt" }, vinculos: { "2022-1-NR0056": 3, "2023-6-NR0056": 2 } } });
+    const s = planoAuxFard({ fichas, hoje, dados: { fato2: { tipo: "trienio", data: "2023-05-10", categoria: "2-sgt" }, vinculos: { "2022-1-NR0056": 3, "2023-6-NR0056": 2 } } });
     expect(codigos(s)).toContain("VINCULO_INCOERENTE");
   });
 
-  it("somente 3 anos: contados da última promoção do requerimento", () => {
+  it("3 anos: contados da última promoção do requerimento", () => {
     expect(tresAnosDepois("2020-05-10")).toBe("2023-05-10");
     expect(tresAnosDepois("2020-02-29")).toBe("2023-02-28");
     const fichas = [ficha(2023, linha("NR0001", { 5: 4770 }))];
-    const p = planoAuxFard({ fichas, hoje, dados: { caso: "trienio", ultimaPromocao: "2020-05-10", fato2: { categoria: "2-sgt" } } });
+    const p = planoAuxFard({ fichas, hoje, dados: { ultimaPromocao: "2020-05-10", fato2: { tipo: "trienio", categoria: "2-sgt" } } });
     expect(p.competencia).toEqual({ ano: 2023, mes: 5 });
     expect(p.devido).toBe(4770);
+    // gravado com o caso antigo "somente 3 anos": mesmo cálculo
+    expect(planoAuxFard({ fichas, hoje, dados: { caso: "trienio", ultimaPromocao: "2020-05-10", fato2: { categoria: "2-sgt" } } })).toEqual(p);
+    expect(normalizarAuxFard({ caso: "trienio", fato2: { tipo: "promocao", data: "2020-05-10", categoria: "2-sgt" } }))
+      .toEqual({ caso: "art61", fato1: {}, ultimaPromocao: "2020-05-10", fato2: { tipo: "trienio", data: "2023-05-10", categoria: "2-sgt", multiplicador: null } });
+    // sem a última promoção, vale a data informada dos 3 anos
+    expect(dataDoFato({ fato2: { tipo: "trienio", data: "2023-07-01" } })).toBe("2023-07-01");
     // a promoção lida do processo vale como a última promoção
     expect(dataDoFato({ caso: "trienio", fato2: { tipo: "promocao", data: "2020-05-10" } })).toBe("2023-05-10");
     expect(dataDoFato({ caso: "promocao", ultimaPromocao: "2019-01-01", fato2: { data: "2020-05-10" } })).toBe("2020-05-10");

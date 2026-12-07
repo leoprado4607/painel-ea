@@ -176,7 +176,7 @@ export function lerProcesso(pecas: Peca[], especie: "aux-fard" | "grat-rep" | "a
       // sem o posto junto da data ("promovido à graduação atual, em 1º de junho"), o de outra menção à promoção
       const outra = [...t.matchAll(/PROMO(?:CAO|VID[AO])/g)].map((x) => postoDaPromocao(t.slice(x.index!, x.index! + 60))).find(Boolean);
       auxFard.fato2 = { tipo: "promocao", data, categoria: postoDaPromocao(depois.slice(0, mData!.index)) ?? postoDaPromocao(antes) ?? outra ?? undefined };
-      // a mesma promoção é a "última promoção" do requerimento, de onde contam os 3 anos (caso "somente 3 anos")
+      // a mesma promoção é a "última promoção" do requerimento, de onde contam os 3 anos (2º fato "3 anos")
       auxFard.ultimaPromocao = data;
       usar(p, "data e posto da promoção (2º fato)");
       break;
@@ -268,10 +268,9 @@ export function lerProcesso(pecas: Peca[], especie: "aux-fard" | "grat-rep" | "a
   if (ah) avisos.push(...ah.avisos);
 
   let periodo: LeituraProcesso["periodo"] = null;
-  if (especie === "aux-fard" && auxFard.fato2?.data) {
-    const [a, m] = auxFard.fato2.data.split("-").map(Number) as [number, number];
-    periodo = { inicio: `${auxFard.fato2.data.slice(0, 7)}-01`, fim: `${auxFard.fato2.data.slice(0, 7)}-${dd(new Date(Date.UTC(a, m, 0)).getUTCDate())}` };
-  } else if (gr?.periodo) periodo = gr.periodo;
+  // Auxílio-fardamento: a dívida é a data do fato (início e fim iguais, 1 mês; 07/12/2026)
+  if (especie === "aux-fard" && auxFard.fato2?.data) periodo = { inicio: auxFard.fato2.data, fim: auxFard.fato2.data };
+  else if (gr?.periodo) periodo = gr.periodo;
   else if (ah?.periodo) periodo = ah.periodo;
   else if (exclusao) periodo = { inicio: exclusao.inicio, fim: exclusao.fim };
   else if (adicFerias?.inicioFerias) periodo = { inicio: `${adicFerias.inicioFerias.slice(0, 7)}-01`, fim: ultimoDia(adicFerias.inicioFerias) };

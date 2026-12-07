@@ -6,7 +6,7 @@ import { Aviso } from "@/components/Aviso";
 import { QuadroTextosVerso } from "@/components/QuadroTextosVerso";
 import { textosSugeridos, type TextosVerso } from "@/lib/textos-verso";
 import { salvarAuxFard } from "@/lib/acoes/aux-fard";
-import { CASOS_AUX_FARD, casoAuxFard, casoUnico, planoAuxFard, TIPOS_FATO, tresAnosDepois, type CasoAuxFard, type DadosAuxFard, type FatoGerador, type PlanoAuxFard, type TipoFato, type VinculoPagamento } from "@/lib/aux-fard";
+import { CASOS_AUX_FARD, casoAuxFard, normalizarAuxFard, planoAuxFard, TIPOS_FATO, tresAnosDepois, type CasoAuxFard, type DadosAuxFard, type FatoGerador, type PlanoAuxFard, type TipoFato, type VinculoPagamento } from "@/lib/aux-fard";
 import { formatarReais } from "@/lib/dinheiro";
 import { SOLDOS } from "@/lib/soldos";
 import { MESES_CURTOS } from "@/lib/tipos";
@@ -26,7 +26,8 @@ export function PainelAuxFard({ processoId, dados, plano, entrada, bloqueado }: 
   leitura?: LeituraGuardada | null;
 }) {
   const router = useRouter();
-  const [d, setD] = useState<DadosAuxFard>({ ...dados, caso: plano.caso });
+  // casos antigos ("somente promoção / somente 3 anos") abrem como art. 61 sem 1º fato
+  const [d, setD] = useState<DadosAuxFard>(() => ({ ...normalizarAuxFard(dados), caso: plano.caso }));
   const [vinculos, setVinculos] = useState<Record<string, VinculoPagamento>>(Object.fromEntries(plano.pagamentos.map((p) => [p.chave, p.fato])));
   const [usarTextos, setUsarTextos] = useState(false);
   const [textosEditados, setTextosEditados] = useState<TextosVerso | null>(dados.textosVerso ?? null);
@@ -35,15 +36,18 @@ export function PainelAuxFard({ processoId, dados, plano, entrada, bloqueado }: 
   const [salvando, iniciar] = useTransition();
   const caso = casoAuxFard(d.caso);
   const mesmaData = caso === "mesma_data";
-  const unico = casoUnico(caso);
+  // sem a data do 1º fato, o auxílio anterior é procurado nas fichas (12 meses antes do fato)
+  const unico = !mesmaData && !d.fato1?.data;
   const mudarFato = (n: "fato1" | "fato2", campo: Partial<FatoGerador>) => setD((x) => ({ ...x, [n]: { ...x[n], ...campo } }));
   const mudarCaso = (c: CasoAuxFard) => setD((x) => ({ ...x, caso: c }));
-  // somente 3 anos: a última promoção do requerimento (lida do processo); sem ela, a promoção informada antes
-  const ultimaPromocao = d.ultimaPromocao ?? (d.fato2?.tipo === "promocao" ? d.fato2.data ?? "" : "");
+  // 2º fato "3 anos": a data pode vir da última promoção do requerimento (+ 3 anos)
+  const trienio2 = !mesmaData && d.fato2?.tipo === "trienio";
+  const ultimaPromocao = d.ultimaPromocao ?? "";
+  const promocaoValida = /^\d{4}-\d{2}-\d{2}$/.test(ultimaPromocao);
 
   const envio: DadosAuxFard = mesmaData
     ? { ...d, vinculos, fato1: { ...d.fato1, tipo: "trienio", data: d.fato2?.data }, fato2: { ...d.fato2, tipo: "promocao" } }
-    : unico ? { ...d, vinculos, fato1: {}, fato2: { ...d.fato2, tipo: caso }, ...(caso === "trienio" ? { ultimaPromocao } : {}) }
+    : trienio2 && promocaoValida ? { ...d, vinculos, fato2: { ...d.fato2, data: tresAnosDepois(ultimaPromocao) } }
     : { ...d, vinculos };
   // textos do verso refeitos a cada mudança do quadro (sem esperar o salvar)
   const textosAoVivo = useMemo(() => (entrada ? planoAuxFard({ ...entrada, dados: envio }).textos : plano.textos),
@@ -65,7 +69,7 @@ export function PainelAuxFard({ processoId, dados, plano, entrada, bloqueado }: 
     </div>
   );
   const seletorPosto = (id: string, rotulo: string, n: "fato1" | "fato2") => (
-    <div>
+    <div className="min-w-0">
       <label htmlFor={id} className="rotulo">{rotulo}</label>
       <select id={id} className="entrada" value={d[n]?.categoria ?? ""} onChange={(e) => mudarFato(n, { categoria: e.target.value })}>
         <option value="">Escolha</option>
@@ -74,7 +78,7 @@ export function PainelAuxFard({ processoId, dados, plano, entrada, bloqueado }: 
     </div>
   );
   const seletorTipo = (id: string, n: "fato1" | "fato2") => (
-    <div>
+    <div className="min-w-0">
       <label htmlFor={id} className="rotulo">Tipo</label>
       <select id={id} className="entrada" value={d[n]?.tipo ?? ""} onChange={(e) => mudarFato(n, { tipo: (e.target.value || undefined) as TipoFato | undefined })}>
         <option value="">Escolha</option>
@@ -99,8 +103,8 @@ export function PainelAuxFard({ processoId, dados, plano, entrada, bloqueado }: 
         <h2 id="aux-fard-titulo" className="text-lg font-semibold">Auxílio-fardamento: cálculo automático da diferença</h2>
         <p className="ajuda mt-1">
           Devido integral pelo soldo da tabela (MP 2.215-10/2001, Tabela II do Anexo IV) menos o já recebido pelo fato cobrado, no mês do fato
-          (competência), corrigido como as demais espécies (IPCA até ago/2025 e IPCA-E depois). Escolha o caso, informe o(s) fato(s) gerador(es)
-          e confira a ligação dos auxílios encontrados nas fichas.
+          (competência), corrigido como as demais espécies (IPCA até ago/2025 e IPCA-E depois). Escolha o caso, informe o fato cobrado (e, se
+          houver, o 1º fato) e confira a ligação dos auxílios encontrados nas fichas.
         </p>
       </div>
 
@@ -113,18 +117,18 @@ export function PainelAuxFard({ processoId, dados, plano, entrada, bloqueado }: 
             : "nenhum")}
           {plano.caso === "art61" && linha("1º auxílio (multiplicador pelo valor pago)", plano.multiplicador1 !== null ? `${plano.multiplicador1.toLocaleString("pt-BR")} soldo` : "—")}
           {plano.caso === "mesma_data" && linha("Triênio (1 soldo do posto anterior)", R(plano.soldo1))}
-          {linha(plano.caso === "mesma_data" || plano.caso === "promocao" ? "Promoção (soldo do novo posto)" : plano.caso === "trienio" ? "Soldo do posto dos 3 anos" : "Soldo do 2º fato", R(plano.soldo2))}
-          {linha(casoUnico(plano.caso) ? "Multiplicador" : "Multiplicador do 2º fato", plano.multiplicador2 !== null ? `${plano.multiplicador2.toLocaleString("pt-BR")} soldo` : "—")}
+          {linha(plano.caso === "mesma_data" ? "Promoção (soldo do novo posto)" : "Soldo do 2º fato", R(plano.soldo2))}
+          {linha("Multiplicador do 2º fato", plano.multiplicador2 !== null ? `${plano.multiplicador2.toLocaleString("pt-BR")} soldo` : "—")}
           {linha("Devido integral", R(plano.devido))}
-          {linha(casoUnico(plano.caso) ? "Recebido por este fato" : "Recebido pelo 2º fato", R(plano.recebido))}
+          {linha("Recebido pelo 2º fato", R(plano.recebido))}
           {linha("Diferença (sem correção)", R(plano.diferenca))}
           {linha("Competência", plano.competencia ? `${MESES_CURTOS[plano.competencia.mes - 1]}/${plano.competencia.ano}` : "—")}
           {linha("Rubrica", plano.rubrica)}
-          {plano.prescricao && linha(casoUnico(plano.caso) ? "Limite da prescrição (5 anos do fato)" : "Limite da prescrição (5 anos do 2º fato)", br(plano.prescricao.limite))}
+          {plano.prescricao && linha("Limite da prescrição (5 anos do 2º fato)", br(plano.prescricao.limite))}
         </div>
       </div>
 
-      <fieldset disabled={bloqueado} className="space-y-5">
+      <fieldset disabled={bloqueado} className="min-w-0 space-y-5">
         <div className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2" role="radiogroup" aria-label="Caso">
           {CASOS_AUX_FARD.map((c) => (
             <label key={c.id} className="flex items-center gap-2">
@@ -134,30 +138,7 @@ export function PainelAuxFard({ processoId, dados, plano, entrada, bloqueado }: 
           ))}
         </div>
 
-        {unico ? (
-          <div className="grid gap-3 sm:grid-cols-3">
-            {caso === "promocao" ? (
-              <div>
-                <label htmlFor="af-data2" className="rotulo">Data da promoção (BI do ato)</label>
-                <input id="af-data2" type="date" className="entrada" value={d.fato2?.data ?? ""} onChange={(e) => mudarFato("fato2", { data: e.target.value })} />
-              </div>
-            ) : (
-              <>
-                {/* os 3 anos contam da última promoção informada no requerimento */}
-                <div>
-                  <label htmlFor="af-ultpromo" className="rotulo">Data da última promoção (requerimento)</label>
-                  <input id="af-ultpromo" type="date" className="entrada" value={ultimaPromocao}
-                    onChange={(e) => setD((x) => ({ ...x, ultimaPromocao: e.target.value }))} />
-                </div>
-                <div>
-                  <span className="rotulo">Completou os 3 anos em</span>
-                  <output htmlFor="af-ultpromo" className="entrada block bg-gray-50 tabular-nums">{/^\d{4}-\d{2}-\d{2}$/.test(ultimaPromocao) ? br(tresAnosDepois(ultimaPromocao)) : "–"}</output>
-                </div>
-              </>
-            )}
-            {seletorPosto("af-cat2", caso === "promocao" ? "Novo posto/graduação" : "Posto/graduação em que completou os 3 anos", "fato2")}
-          </div>
-        ) : mesmaData ? (
+        {mesmaData ? (
           <div className="grid gap-3 sm:grid-cols-3">
             <div>
               <label htmlFor="af-data2" className="rotulo">Data da promoção e do triênio</label>
@@ -169,7 +150,38 @@ export function PainelAuxFard({ processoId, dados, plano, entrada, bloqueado }: 
         ) : (
           <>
             <div>
-              <h3 className="rotulo-secao">1º fato gerador (pago integral)</h3>
+              <h3 className="rotulo-secao">2º fato gerador (o cobrado)</h3>
+              <div className="grid gap-3 sm:grid-cols-4">
+                {seletorTipo("af-tipo2", "fato2")}
+                {trienio2 ? (
+                  <>
+                    {/* os 3 anos contam da última promoção informada no requerimento */}
+                    <div>
+                      <label htmlFor="af-ultpromo" className="rotulo">Data da última promoção (requerimento)</label>
+                      <input id="af-ultpromo" type="date" className="entrada" value={ultimaPromocao}
+                        onChange={(e) => setD((x) => ({ ...x, ultimaPromocao: e.target.value }))} />
+                    </div>
+                    <div>
+                      <label htmlFor="af-data2" className="rotulo">Completou os 3 anos em</label>
+                      {promocaoValida
+                        ? <output id="af-data2" htmlFor="af-ultpromo" className="entrada block bg-gray-50 tabular-nums">{br(tresAnosDepois(ultimaPromocao))}</output>
+                        : <input id="af-data2" type="date" className="entrada" value={d.fato2?.data ?? ""} onChange={(e) => mudarFato("fato2", { data: e.target.value })} />}
+                    </div>
+                  </>
+                ) : (
+                  <div>
+                    <label htmlFor="af-data2" className="rotulo">Data do fato (BI do ato)</label>
+                    <input id="af-data2" type="date" className="entrada" value={d.fato2?.data ?? ""} onChange={(e) => mudarFato("fato2", { data: e.target.value })} />
+                  </div>
+                )}
+                {seletorPosto("af-cat2", trienio2 ? "Posto/graduação em que completou os 3 anos" : d.fato2?.tipo === "promocao" ? "Novo posto/graduação" : "Posto/graduação (promoção: o novo; triênio: o do triênio)", "fato2")}
+                {seletorMultiplicador("af-mult2", "fato2")}
+              </div>
+              {trienio2 && <p className="ajuda">Os 3 anos contam da última promoção informada no requerimento; sem ela, informe a data em que completou os 3 anos.</p>}
+              <p className="ajuda">CFO/QC e CFO/Sau: matrícula como 1º Ten R/2 e nomeação como 1º Ten; CFO/CM: Aspirante R/2 e 2º Ten (1,5 soldo cada).</p>
+            </div>
+            <div>
+              <h3 className="rotulo-secao">1º fato gerador (opcional)</h3>
               <div className="grid gap-3 sm:grid-cols-4">
                 {seletorTipo("af-tipo1", "fato1")}
                 <div>
@@ -179,29 +191,17 @@ export function PainelAuxFard({ processoId, dados, plano, entrada, bloqueado }: 
                 {seletorPosto("af-cat1", "Posto/graduação", "fato1")}
                 {seletorMultiplicador("af-mult1", "fato1")}
               </div>
-            </div>
-            <div>
-              <h3 className="rotulo-secao">2º fato gerador (pago só pela diferença)</h3>
-              <div className="grid gap-3 sm:grid-cols-4">
-                {seletorTipo("af-tipo2", "fato2")}
-                <div>
-                  <label htmlFor="af-data2" className="rotulo">Data de efeito (BI do ato)</label>
-                  <input id="af-data2" type="date" className="entrada" value={d.fato2?.data ?? ""} onChange={(e) => mudarFato("fato2", { data: e.target.value })} />
-                </div>
-                {seletorPosto("af-cat2", "Posto/graduação (promoção: o novo; triênio: o do triênio)", "fato2")}
-                {seletorMultiplicador("af-mult2", "fato2")}
-              </div>
-              <p className="ajuda">CFO/QC e CFO/Sau: matrícula como 1º Ten R/2 e nomeação como 1º Ten; CFO/CM: Aspirante R/2 e 2º Ten (1,5 soldo cada).</p>
+              <p className="ajuda">Sem a data do 1º fato, o auxílio anterior é procurado nas fichas, nos 12 meses antes do 2º fato.</p>
             </div>
           </>
         )}
         {/* os 3 anos no posto não têm BI próprio: o documento que os ampara é o da última promoção */}
         <div>
-          <label htmlFor="af-ato2" className="rotulo">{caso === "promocao" ? "Documento do ato da promoção (nº e data)"
-            : caso === "trienio" ? "BI da última promoção, que ampara os 3 anos (nº e data)" : "BI do ato do 2º fato gerador (nº e data)"}</label>
+          <label htmlFor="af-ato2" className="rotulo">{!mesmaData && d.fato2?.tipo === "promocao" ? "Documento do ato da promoção (nº e data)"
+            : trienio2 ? "BI da última promoção, que ampara os 3 anos (nº e data)" : "BI do ato do 2º fato gerador (nº e data)"}</label>
           <input id="af-ato2" className="entrada" maxLength={100} value={d.ato2 ?? ""} placeholder="Ex.: BI Nr 239 do HGuJP, de 24/12/2021" onChange={(e) => setD((x) => ({ ...x, ato2: e.target.value }))} />
         </div>
-        {caso === "trienio" && <p className="ajuda">Os 3 anos contam da última promoção informada no requerimento. Ao salvar, o início e o fim da dívida (Informações) passam ao mês em que completou os 3 anos.</p>}
+        <p className="ajuda">Ao salvar, a data do fato passa a ser a data da dívida em Informações.</p>
 
         <div>
           <h3 className="rotulo-secao">Auxílio-fardamento nas fichas financeiras</h3>
@@ -218,7 +218,7 @@ export function PainelAuxFard({ processoId, dados, plano, entrada, bloqueado }: 
                     onChange={(e) => setVinculos((v) => ({ ...v, [p.chave]: Number(e.target.value) as VinculoPagamento }))}>
                     <option value={0}>Não é deste pedido</option>
                     {!mesmaData && <option value={1}>{unico ? "Auxílio anterior (menos de 1 ano)" : "1º fato"}</option>}
-                    <option value={2}>{unico || mesmaData ? "Recebido por este fato" : "2º fato (recebido)"}</option>
+                    <option value={2}>{mesmaData ? "Recebido por este fato" : "2º fato (recebido)"}</option>
                     <option value={3}>Recebido posterior (outro fato)</option>
                   </select>
                 </li>

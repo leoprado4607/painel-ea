@@ -22,7 +22,7 @@ describe("processo completo do Auxílio-fardamento", () => {
     expect(l.dataRequerimento).toBe("2026-09-28");
     // a Informação (analisada pela OM) prevalece sobre o requerimento (24 DEZ)
     expect(l.auxFard.fato2).toEqual({ tipo: "promocao", data: "2021-12-25", categoria: "2-ten" });
-    expect(l.periodo).toEqual({ inicio: "2021-12-01", fim: "2021-12-31" });
+    expect(l.periodo).toEqual({ inicio: "2021-12-25", fim: "2021-12-25" });
     expect(l.auxFard.ato2).toBe("BI Nr 239, de 24 DEZ 21, do HGuJP");
     expect(l.auxFard.declaracaoSemAcao).toBe(true);
     expect(l.auxFard.reconhecimento).toBe(true);
