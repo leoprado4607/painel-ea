@@ -29,7 +29,6 @@ export function RegistrarProcesso(p: ProcessoAberto) {
 /* ------------------------------------------------------------------ itens */
 interface Item { rotulo: string; href: string; ativo: (caminho: string) => boolean }
 const PRINCIPAIS: Item[] = [
-  { rotulo: "Passo a passo", href: "/passo-a-passo", ativo: (c) => c === "/passo-a-passo" },
   { rotulo: "Novo cálculo", href: "/processos/novo", ativo: (c) => c === "/processos/novo" },
   // destacado também dentro de um processo (as abas dele aparecem logo abaixo, em "Processo aberto")
   { rotulo: "Meus cálculos", href: "/processos", ativo: (c) => c === "/processos" || (c.startsWith("/processos/") && c !== "/processos/novo") },
@@ -76,7 +75,7 @@ function Conteudo({ admin, usuario, escuro, trocarTema }: PropsConteudo) {
   return (
     <div className="flex h-full flex-col">
       {/* marca: só o nome em itálico, centralizado (sem brasão) */}
-      <Link href="/passo-a-passo" className={`mb-5 block border-b border-white/10 px-1.5 pb-4 pt-2 text-center ${FOCO}`}>
+      <Link href="/processos/novo" className={`mb-5 block border-b border-white/10 px-1.5 pb-4 pt-2 text-center ${FOCO}`}>
         <span className="font-marca text-[17px] italic leading-tight text-white">Cálculo de DEA</span>
       </Link>
 
@@ -157,7 +156,7 @@ export function BarraLateral({ admin, usuario, escuro: escuroInicial }: { admin:
 
       {/* celular: barra no topo e menu em gaveta */}
       <div className="sticky top-0 z-30 flex h-14 items-center justify-between border-b-2 border-ouro bg-exercito px-4 text-white lg:hidden print:hidden">
-        <Link href="/passo-a-passo" className="font-marca text-[15px] italic">Cálculo de DEA</Link>
+        <Link href="/processos/novo" className="font-marca text-[15px] italic">Cálculo de DEA</Link>
         <button type="button" onClick={() => setAberta(true)} aria-expanded={aberta} aria-controls="menu-celular"
           className={` px-3 py-1.5 text-sm ring-1 ring-white/25 hover:bg-white/10 ${FOCO}`}>Menu</button>
       </div>

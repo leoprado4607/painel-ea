@@ -14,7 +14,6 @@ export interface Aba {
 }
 
 export const ABAS: Aba[] = [
-  { rotulo: "Passo a passo", grupo: "sistema", caminho: "/passo-a-passo", doProcesso: false },
   { rotulo: "Atualização do IPCA-E", grupo: "sistema", caminho: "/ipca", doProcesso: false },
   { rotulo: "Dados da OM", grupo: "sistema", caminho: "/om", doProcesso: false },
   { rotulo: "Operadores", grupo: "sistema", caminho: "/operadores", doProcesso: false, soAdmin: true },

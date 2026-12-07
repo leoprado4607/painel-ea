@@ -14,7 +14,6 @@ export async function buscarIndicesAgora(): Promise<ResultadoColeta> {
     return { erro: `Não foi possível buscar os índices: ${error.message}` };
   }
   revalidatePath("/ipca");
-  revalidatePath("/passo-a-passo");
   // Resposta: { IPCA: { situacao, novos: ["2026-10"], revisoes }, "IPCA-E": { ... } }
   const series = Object.entries((data ?? {}) as Record<string, { situacao?: string; novos?: string[]; mensagem?: string }>);
   const falhas = series.filter(([, v]) => v?.situacao === "erro").map(([s, v]) => `${s}: ${v.mensagem ?? "erro"}`);

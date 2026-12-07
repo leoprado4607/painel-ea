@@ -5,7 +5,7 @@ import { sessao } from "@/lib/sessao";
 /** Operadores: painel exclusivo do Admin para cadastrar, editar, desativar, redefinir o acesso e excluir. */
 export default async function Operadores() {
   const { supabase, perfil, user } = await sessao();
-  if (perfil?.papel !== "admin") redirect("/passo-a-passo"); // menu "Administração", só do Admin
+  if (perfil?.papel !== "admin") redirect("/processos/novo"); // menu "Administração", só do Admin
   const [{ data: usuarios }, { data: oms }] = await Promise.all([
     supabase.from("perfil")
       .select("usuario_id, nome, posto, cpf, papel, ativo, trocar_senha, om_id, om:om_id(nome)")

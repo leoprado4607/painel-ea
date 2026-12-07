@@ -30,7 +30,7 @@ async function salvar(form: FormData) {
 export default async function DadosOm({ searchParams }: { searchParams: Promise<{ om?: string }> }) {
   const { supabase, perfil } = await sessao();
   // só o Admin vê e altera os dados da OM (menu "Administração")
-  if (perfil?.papel !== "admin") redirect("/passo-a-passo");
+  if (perfil?.papel !== "admin") redirect("/processos/novo");
   const { data: oms } = await supabase.from("om").select("*").order("nome").returns<Om[]>();
   const { om: pedida } = await searchParams;
   const om = oms?.find((o) => o.id === pedida) ?? oms?.[0];
